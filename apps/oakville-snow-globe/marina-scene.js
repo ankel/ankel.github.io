@@ -698,7 +698,7 @@ function buildLandmassesAndPiers(snowTex) {
   group.add(eastBeach);
 
   // -------------------------------------------------------------------------
-  // 3. Tannery Park Knoll, Lookout Terrace & Obelisk Monument
+  // 3. Tannery Park Snowy Knoll
   // -------------------------------------------------------------------------
   const knoll = new THREE.Mesh(new THREE.SphereGeometry(0.75, 24, 16), snowMat);
   knoll.scale.set(1.2, 0.28, 0.95);
@@ -706,21 +706,6 @@ function buildLandmassesAndPiers(snowTex) {
   knoll.receiveShadow = true;
   knoll.castShadow = true;
   group.add(knoll);
-
-  const lookoutDeck = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.1, 3), darkConcreteMat);
-  lookoutDeck.position.set(-0.72, iceY + 0.42, 0.95);
-  lookoutDeck.rotation.y = 0.4;
-  lookoutDeck.receiveShadow = true;
-  group.add(lookoutDeck);
-
-  // Iconic Tannery Park vertical monument obelisk
-  const monument = new THREE.Mesh(
-    new THREE.BoxGeometry(0.08, 0.58, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0x3a2621, roughness: 0.65, metalness: 0.25 })
-  );
-  monument.position.set(-0.72, iceY + 0.72, 0.95);
-  monument.castShadow = true;
-  group.add(monument);
 
   // -------------------------------------------------------------------------
   // 4. Concrete East Pier & West Pier + Turnaround Apron
@@ -1013,9 +998,11 @@ function buildSmallWaterfrontBuildings(snowTex) {
     roughness: 0.25,
   });
 
-  const makeCottage = ({ x, z, rotY, w, h, d, wallMat }) => {
+  const chimneyMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.85 });
+
+  const makeCottage = ({ x, z, rotY, w, h, d, wallMat, baseY = iceY + 0.23 }) => {
     const cottage = new THREE.Group();
-    cottage.position.set(x, iceY + 0.23, z);
+    cottage.position.set(x, baseY, z);
     cottage.rotation.y = rotY;
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
@@ -1040,7 +1027,13 @@ function buildSmallWaterfrontBuildings(snowTex) {
     snowCap.position.y = h + roofH * 0.53;
     cottage.add(snowCap);
 
-    // Warm glowing front & side windows
+    // Small brick chimney
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(w * 0.14, roofH * 0.65, d * 0.16), chimneyMat);
+    chimney.position.set(w * 0.22, h + roofH * 0.65, -d * 0.12);
+    chimney.castShadow = true;
+    cottage.add(chimney);
+
+    // Warm glowing front, back & side windows
     const winFront = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.22, h * 0.34), warmWinMat);
     winFront.position.set(-w * 0.22, h * 0.52, d * 0.5 + 0.004);
     cottage.add(winFront);
@@ -1054,14 +1047,33 @@ function buildSmallWaterfrontBuildings(snowTex) {
     winBack.rotation.y = Math.PI;
     cottage.add(winBack);
 
+    const winLeft = new THREE.Mesh(new THREE.PlaneGeometry(d * 0.28, h * 0.34), warmWinMat);
+    winLeft.position.set(-w * 0.5 - 0.004, h * 0.52, 0);
+    winLeft.rotation.y = -Math.PI / 2;
+    cottage.add(winLeft);
+
+    const winRight = winLeft.clone();
+    winRight.position.set(w * 0.5 + 0.004, h * 0.52, 0);
+    winRight.rotation.y = Math.PI / 2;
+    cottage.add(winRight);
+
     group.add(cottage);
+
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    const toWorldEave = (lx, lz) => [
+      x + lx * cosR + lz * sinR,
+      baseY + h,
+      z - lx * sinR + lz * cosR,
+    ];
+
     return {
       eaves: [
-        [x - w * 0.48, iceY + 0.23 + h, z + d * 0.48],
-        [x, iceY + 0.23 + h, z + d * 0.48],
-        [x + w * 0.48, iceY + 0.23 + h, z + d * 0.48],
-        [x + w * 0.48, iceY + 0.23 + h, z - d * 0.48],
-        [x - w * 0.48, iceY + 0.23 + h, z - d * 0.48],
+        toWorldEave(-w * 0.48, d * 0.48),
+        toWorldEave(0, d * 0.48),
+        toWorldEave(w * 0.48, d * 0.48),
+        toWorldEave(w * 0.48, -d * 0.48),
+        toWorldEave(-w * 0.48, -d * 0.48),
       ],
     };
   };
@@ -1099,9 +1111,26 @@ function buildSmallWaterfrontBuildings(snowTex) {
     wallMat: whiteClapboard,
   });
 
+  // 4. Cozy waterfront cottage seated on the gray flat rock plaza
+  const apronCottage = makeCottage({
+    x: 0.18,
+    z: 1.65,
+    baseY: iceY + 0.258,
+    rotY: -0.2,
+    w: 0.42,
+    h: 0.25,
+    d: 0.3,
+    wallMat: whiteClapboard,
+  });
+
   return {
     group,
-    eavePoints: [...pierCottage.eaves, ...westBoathouse.eaves, ...eastBoathouse.eaves],
+    eavePoints: [
+      ...pierCottage.eaves,
+      ...westBoathouse.eaves,
+      ...eastBoathouse.eaves,
+      ...apronCottage.eaves,
+    ],
   };
 }
 
@@ -1384,6 +1413,9 @@ function buildWinterTreesAndProps(snowTex) {
     const res = makeConifer(x, z, by, sc, true);
     if (res) christmasTreeAnchors.push(res);
   }
+
+  // Snow-capped conifer atop Tannery Park knoll (replacing former obelisk)
+  makeConifer(-0.74, 0.94, iceY + 0.45, 1.18, false);
 
   // Parkland conifers across Tannery Park (West) & Lakeside Park (East)
   const westParkCoords = [

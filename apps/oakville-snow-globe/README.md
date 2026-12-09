@@ -8,7 +8,7 @@ An interactive 3D WebGL Christmas snow globe depicting the **Oakville Marina / O
 - **Frozen Lake Ontario & Harbour Ice**: Procedural crystal ice sheet with frost drifts, hairline ice cracks, and clearcoat reflections catching the colored holiday lights.
 - **Sparse Winter Boats**: Floating timber marina docks with 6 sparsely moored wintering sailboats and small cruisers frozen into the basin.
 - **Colorful Waterfront Flashing Lights**: ~245 festive bulbs strung along both piers, the crescent boardwalk, lighthouse gallery, marina dock pilings, sailboat stays, shoreline Christmas trees, and tiny cottage eaves, paired with additive radial glow halos and 4 dynamic ice-reflecting point lights (`Twinkle`, `Harbour Chase`, `Festive Sparkle`, and `Warm Glow`).
-- **Falling Snow & Shake Physics**: 1,400 delicate snowflakes circulating strictly inside the spherical glass dome (`Gentle`, `Flurry`, and `Blizzard` presets) plus an interactive **Shake** impulse with damped rocking wobble.
+- **Falling Snow & Shake Physics**: 1,050 delicate snowflakes circulating strictly inside the spherical glass dome (`Gentle`, `Flurry`, and `Blizzard` presets) plus an interactive **Shake** impulse with damped rocking wobble.
 - **Crystal Dome & Heirloom Pedestal**: Turned walnut pedestal with brushed brass collars and an engraved `"OAKVILLE MARINA"` nameplate under a Fresnel-shaded crystal glass dome.
 
 ## Controls

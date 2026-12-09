@@ -4,7 +4,7 @@ export const GLOBE_CONFIG = Object.freeze({
   iceY: 0.25,
   dioramaRadius: 4.65,
   snowMaxRadius: 4.78,
-  baseRotationSpeed: 0.16,
+  baseRotationSpeed: 0.04,
 });
 
 export const FESTIVE_PALETTE = Object.freeze([
@@ -153,7 +153,7 @@ export function computeLightState(index, total, timeSec, mode, phaseOffset, colo
  * Particle snow simulator enforcing strict spherical containment inside the glass globe.
  */
 export class SnowSimulation {
-  constructor(count = 1400, rng = Math.random) {
+  constructor(count = 1050, rng = Math.random) {
     this.count = count;
     this.rng = rng;
     this.positions = new Float32Array(count * 3);

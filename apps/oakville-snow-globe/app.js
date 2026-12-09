@@ -135,7 +135,7 @@ function init() {
   controls.enablePan = false;
   controls.update();
 
-  const snowSim = new SnowSimulation(1400);
+  const snowSim = new SnowSimulation(1050);
   const wobble = new ShakeWobble();
 
   const { scene, globeGroup, update: updateScene, stats } = createOakvilleSnowGlobeScene(renderer, snowSim);
