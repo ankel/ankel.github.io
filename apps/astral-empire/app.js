@@ -70,6 +70,9 @@
     saveStatus: document.getElementById('saveStatus'),
     statsSummary: document.getElementById('statsSummary'),
     toast: document.getElementById('toast'),
+    artHoverPreview: document.getElementById('artHoverPreview'),
+    artHoverImg: document.getElementById('artHoverImg'),
+    artHoverCaption: document.getElementById('artHoverCaption'),
 
     resetDialog: document.getElementById('resetDialog'),
     cancelResetBtn: document.getElementById('cancelResetBtn'),
@@ -88,10 +91,46 @@
   let state = null;
   let lastFrameAt = Date.now();
   let lastSaveAt = 0;
+  let ticksSinceSave = 0;
   let toastTimeoutId = null;
   let victoryModalShown = false;
   let pendingVictoryAfterOffline = false;
   let buildingEls = {};
+
+  const SAVE_EVERY_TICKS = 20;
+
+  function isAbove1080pHoverCapable() {
+    if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      return false;
+    }
+    if (window.innerWidth < 1024) return false;
+    const dpr = window.devicePixelRatio || 1;
+    const physAbove1080p = (window.screen.width * dpr > 1920) && (window.screen.height * dpr > 1080);
+    const cssAbove1080p = (window.innerWidth > 1920) && (window.innerHeight > 1080);
+    return physAbove1080p || cssAbove1080p;
+  }
+
+  function hideArtPreview() {
+    if (!dom.artHoverPreview) return;
+    dom.artHoverPreview.classList.remove('is-visible');
+    dom.artHoverPreview.hidden = true;
+  }
+
+  function showArtPreview(src, caption) {
+    if (!dom.artHoverPreview || !isAbove1080pHoverCapable()) return;
+    dom.artHoverImg.src = src;
+    dom.artHoverImg.alt = caption;
+    dom.artHoverCaption.textContent = caption;
+    dom.artHoverPreview.hidden = false;
+    void dom.artHoverPreview.offsetWidth;
+    dom.artHoverPreview.classList.add('is-visible');
+  }
+
+  function syncHighResHoverClass() {
+    const enabled = isAbove1080pHoverCapable();
+    document.body.classList.toggle('high-res-hover', enabled);
+    if (!enabled) hideArtPreview();
+  }
 
   function fmt(num) {
     if (!Number.isFinite(num)) return '0';
@@ -129,6 +168,7 @@
     try {
       localStorage.setItem(Engine.SAVE_KEY, JSON.stringify(state));
       lastSaveAt = Date.now();
+      ticksSinceSave = 0;
       dom.saveStatus.textContent = `Saved locally (${new Date(lastSaveAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
     } catch {
       dom.saveStatus.textContent = 'Save unavailable (storage full/blocked)';
@@ -216,6 +256,8 @@
       img.alt = `${def.name} concept illustration`;
       img.loading = def.requiresTech ? 'lazy' : 'eager';
       thumb.appendChild(img);
+      thumb.addEventListener('pointerenter', () => showArtPreview(ART_PATHS[id], def.name));
+      thumb.addEventListener('pointerleave', hideArtPreview);
 
       const info = document.createElement('div');
       info.className = 'building-info';
@@ -423,9 +465,7 @@
         refs.actionBtn.hidden = false;
         renderCostChips(refs.costList, cost);
         refs.actionBtn.disabled = !Engine.canAfford(state, cost);
-        refs.actionBtn.textContent = level === 0
-          ? `Build ${def.name} (${fmtDuration(duration)})`
-          : `Upgrade to Lv ${level + 1} (${fmtDuration(duration)})`;
+        refs.actionBtn.textContent = `Upgrade to Lv. ${level + 1} (${fmtDuration(duration)})`;
       }
     }
   }
@@ -827,6 +867,9 @@
         }
       }
     });
+    window.addEventListener('resize', syncHighResHoverClass);
+    window.addEventListener('scroll', hideArtPreview, { passive: true });
+    window.addEventListener('blur', hideArtPreview);
     window.addEventListener('beforeunload', () => saveState());
   }
 
@@ -846,6 +889,7 @@
 
     bindTabs();
     bindEvents();
+    syncHighResHoverClass();
     renderPlanetHeader();
     buildRowsOnce();
     renderTechPanel();
@@ -869,6 +913,7 @@
       const result = Engine.tick(state, dtReal * tickRate, now);
       handleCompletions(result);
       updateUI();
+      ticksSinceSave += 1;
       if (!wasWon && state.milestoneWon) {
         saveState();
         if (!dom.offlineDialog.open) {
@@ -876,7 +921,7 @@
         } else {
           pendingVictoryAfterOffline = true;
         }
-      } else if (now - lastSaveAt >= 2000) {
+      } else if (ticksSinceSave >= SAVE_EVERY_TICKS) {
         saveState();
       }
     }, intervalMs);

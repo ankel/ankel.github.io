@@ -186,13 +186,13 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
     assert.equal(state.tech.silicates_and_storage, false);
     assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), false);
 
-    // Halfway through 10s research
-    tick(state, 5, 6000);
+    // Halfway through 210s (3m 30s) research
+    tick(state, 105, 106000);
     assert.equal(state.tech.silicates_and_storage, false);
-    assert.equal(state.activeBuilds.tech.silicates_and_storage.progress, 5);
+    assert.equal(state.activeBuilds.tech.silicates_and_storage.progress, 105);
 
     // Finish research
-    const done = tick(state, 5, 11000);
+    const done = tick(state, 105, 211000);
     assert.equal(done.completedTechs.length, 1);
     assert.equal(state.tech.silicates_and_storage, true);
     assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), true);

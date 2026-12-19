@@ -35,23 +35,23 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
 1. **Silicate Extraction & Depot Logistics** (`silicates_and_storage`)
    - Prerequisite: `ferrite_miner >= 3`
    - Cost: `2,040 Ferrite`
-   - Duration: `10s`
+   - Duration: `210s` (`3m 30s`)
    - Unlocks: `Silicate Extractor`, `Storage Depot`
 2. **Cryo-Volatile Harvesting** (`volatiles`)
    - Prerequisite: `silicates_and_storage` researched & `silicate_extractor >= 3`
    - Cost: `5,100 Ferrite`, `3,060 Silicates`
-   - Duration: `20s`
+   - Duration: `420s` (`7m`)
    - Unlocks: `Volatile Harvester`
 3. **Orbital Survey Telemetry** (`orbital_beacon`)
    - Prerequisite: `volatiles` researched & `volatile_harvester >= 3`
    - Cost: `9,350 Ferrite`, `6,800 Silicates`, `4,250 Volatiles`
-   - Duration: `30s`
+   - Duration: `630s` (`10m 30s`)
    - Unlocks: `Orbital Survey Beacon`
 
 ## Persistence & Offline Catch-Up
 - **Storage Key**: `astral_empire_save_v1` in `localStorage`.
 - **Save Version**: `version: 1`.
-- **Autosave**: Every `2s`, immediately after starting/completing builds or research, on victory/reset, and on `visibilitychange` / `beforeunload`.
+- **Autosave**: Every `20 ticks`, immediately after starting/completing builds or research, on victory/reset, and on `visibilitychange` / `beforeunload`.
 - **Offline Simulation**: On load (and when returning to a hidden tab), simulates elapsed time since `lastTickAt`, clamped to **`86,400s` (24 hours)**. Skips catch-up when `< 5s` elapsed. Advances/completes active build and research timers via `tick()`. If `elapsedSec >= 30`, shows a "Welcome Back" summary dialog displaying unlocked resources gathered (capped at current Storage Depot limits) and completed builds/research.
 - **Reset / New Game**: Native `<dialog>` confirmation clears the save and generates a fresh random seed (with optional custom seed input).
 

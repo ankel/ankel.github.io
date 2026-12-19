@@ -178,7 +178,7 @@
       requiresBuilding: { id: 'ferrite_miner', level: 3 },
       requiresTech: null,
       cost: { ferrite: 2040 },
-      duration: 10
+      duration: 210
     },
     volatiles: {
       id: 'volatiles',
@@ -188,7 +188,7 @@
       requiresBuilding: { id: 'silicate_extractor', level: 3 },
       requiresTech: 'silicates_and_storage',
       cost: { ferrite: 5100, silicates: 3060 },
-      duration: 20
+      duration: 420
     },
     orbital_beacon: {
       id: 'orbital_beacon',
@@ -198,7 +198,7 @@
       requiresBuilding: { id: 'volatile_harvester', level: 3 },
       requiresTech: 'volatiles',
       cost: { ferrite: 9350, silicates: 6800, volatiles: 4250 },
-      duration: 30
+      duration: 630
     }
   };
 
