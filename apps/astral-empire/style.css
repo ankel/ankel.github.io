@@ -166,15 +166,16 @@ input:focus-visible,
 .planet-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  font-size: 0.84rem;
+  font-size: 0.88rem;
   color: var(--text-muted);
 }
 
 .planet-name {
-  color: #e2e8f0;
-  font-weight: 600;
+  color: #f8fafc;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .meta-dot {
@@ -187,7 +188,7 @@ input:focus-visible,
   gap: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.76rem;
-  padding: 3px 8px;
+  padding: 6px 11px;
   border-radius: 999px;
   color: var(--text-label);
   background: rgba(30, 41, 59, 0.7);
@@ -203,7 +204,10 @@ input:focus-visible,
 .header-controls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .btn {
@@ -330,22 +334,55 @@ input:focus-visible,
   color: #ecfdf5;
 }
 
-/* Single Horizontal Storage & Power Line */
+/* Single Horizontal Storage & Power Line (Power pinned left, resources scroll when clipping) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .storage-line {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: nowrap;
-  overflow-x: auto;
+  overflow: hidden;
   padding: 11px 16px;
   border-radius: 14px;
   background: rgba(15, 23, 42, 0.62);
   border: 1px solid var(--card-glass-border);
-  scrollbar-width: none;
 }
 
-.storage-line::-webkit-scrollbar {
-  display: none;
+.storage-power {
+  flex-shrink: 0;
+  padding-right: 12px;
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.storage-resources-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.storage-resources-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+}
+
+.storage-resources-group {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  position: relative;
 }
 
 .storage-item {
@@ -357,9 +394,66 @@ input:focus-visible,
   flex-shrink: 0;
 }
 
-.storage-item + .storage-item {
+.storage-resources-group .storage-item:not([hidden]) ~ .storage-item:not([hidden]) {
   padding-left: 12px;
+  margin-left: 12px;
   border-left: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.storage-resources-viewport.is-scrolling {
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
+}
+
+.storage-resources-viewport.is-scrolling .storage-resources-group {
+  padding-right: 24px;
+}
+
+.storage-resources-viewport.is-scrolling .storage-resources-group::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 1.1em;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.storage-resources-viewport.is-scrolling .storage-resources-track {
+  will-change: transform;
+  animation: storage-marquee var(--marquee-duration, 12s) linear infinite;
+}
+
+@keyframes storage-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (hover: hover) {
+  .storage-resources-viewport.is-scrolling:hover .storage-resources-track {
+    animation-play-state: paused;
+  }
+}
+
+.storage-resources-viewport.is-scrolling.is-paused .storage-resources-track {
+  animation-play-state: paused;
+}
+
+@keyframes reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
 }
 
 .storage-dot {
@@ -914,19 +1008,6 @@ dialog::backdrop {
 }
 
 /* Responsive */
-@media (max-width: 960px) {
-  .storage-line {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 14px;
-    overflow-x: visible;
-  }
-  .storage-item + .storage-item {
-    padding-left: 0;
-    border-left: none;
-  }
-}
-
 @media (max-width: 720px) {
   .app-shell {
     padding: 12px 10px 28px;
@@ -935,14 +1016,11 @@ dialog::backdrop {
     padding: 16px 14px 20px;
     border-radius: 18px;
   }
-  .meta-dot {
-    display: none;
-  }
   .planet-meta {
     gap: 6px 10px;
   }
   .seed-copy-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 12px;
   }
   .btn {
@@ -955,34 +1033,25 @@ dialog::backdrop {
     min-height: 44px;
   }
   .storage-line {
-    padding: 10px 12px;
-    gap: 10px 12px;
+    padding: 9px 12px;
+    gap: 10px;
+  }
+  .storage-power {
+    padding-right: 10px;
   }
   .storage-item {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas:
-      "dot label meta"
-      "val val val";
-    align-items: center;
-    gap: 2px 6px;
-    min-width: 0;
-  }
-  .storage-dot {
-    grid-area: dot;
+    gap: 5px;
+    font-size: 0.78rem;
   }
   .storage-label {
-    grid-area: label;
+    font-size: 0.7rem;
   }
-  .storage-rate,
+  .storage-rate {
+    font-size: 0.72rem;
+  }
   .storage-badge {
-    grid-area: meta;
-    justify-self: end;
-  }
-  .storage-val {
-    grid-area: val;
-    padding-left: 14px;
-    font-size: 0.84rem;
+    font-size: 0.65rem;
+    padding: 2px 6px;
   }
   .building-row {
     flex-direction: column;
@@ -1019,5 +1088,39 @@ dialog::backdrop {
   .build-progress-fill,
   .toast {
     transition: none;
+  }
+  .storage-resources-track {
+    animation: none !important;
+  }
+  #storageResourcesClone {
+    display: none !important;
+  }
+  .storage-resources-viewport {
+    --fade-size: 1.5rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--fade-size);
+    scrollbar-width: none;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: reveal-fade-start linear both, hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+    transition: --fade-start 0.2s, --fade-end 0.2s;
+  }
+  .storage-resources-viewport::-webkit-scrollbar {
+    display: none;
+  }
+  .storage-resources-viewport .storage-item {
+    scroll-snap-align: start;
+  }
+  .storage-resources-viewport.more-start {
+    --fade-start: var(--fade-size);
+  }
+  .storage-resources-viewport.more-end {
+    --fade-end: var(--fade-size);
   }
 }
