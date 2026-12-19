@@ -98,6 +98,8 @@
   let buildingEls = {};
 
   const SAVE_EVERY_TICKS = 20;
+  const ART_HOVER_DELAY_MS = 3000;
+  let artHoverTimerId = null;
 
   function isAbove1080pHoverCapable() {
     if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
@@ -111,6 +113,10 @@
   }
 
   function hideArtPreview() {
+    if (artHoverTimerId !== null) {
+      clearTimeout(artHoverTimerId);
+      artHoverTimerId = null;
+    }
     if (!dom.artHoverPreview) return;
     dom.artHoverPreview.classList.remove('is-visible');
     dom.artHoverPreview.hidden = true;
@@ -124,6 +130,15 @@
     dom.artHoverPreview.hidden = false;
     void dom.artHoverPreview.offsetWidth;
     dom.artHoverPreview.classList.add('is-visible');
+  }
+
+  function scheduleArtPreview(src, caption) {
+    hideArtPreview();
+    if (!isAbove1080pHoverCapable()) return;
+    artHoverTimerId = setTimeout(() => {
+      artHoverTimerId = null;
+      showArtPreview(src, caption);
+    }, ART_HOVER_DELAY_MS);
   }
 
   function syncHighResHoverClass() {
@@ -256,7 +271,7 @@
       img.alt = `${def.name} concept illustration`;
       img.loading = def.requiresTech ? 'lazy' : 'eager';
       thumb.appendChild(img);
-      thumb.addEventListener('pointerenter', () => showArtPreview(ART_PATHS[id], def.name));
+      thumb.addEventListener('pointerenter', () => scheduleArtPreview(ART_PATHS[id], def.name));
       thumb.addEventListener('pointerleave', hideArtPreview);
 
       const info = document.createElement('div');
