@@ -1,0 +1,294 @@
+# Deploy PR previews for apps/ to Cloudflare Pages.
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions -> Secrets):
+#   - CLOUDFLARE_API_TOKEN   Custom token with permission: Account -> Cloudflare Pages -> Edit
+#   - CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID (Workers & Pages sidebar)
+#
+# Optional repository variable (Settings -> Secrets and variables -> Actions -> Variables):
+#   - CLOUDFLARE_PAGES_PROJECT  Pages project name (default: ankel-apps-preview; auto-created if missing)
+
+name: Preview apps on Cloudflare Pages
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'apps/**'
+      - '.github/workflows/preview-cloudflare-pages.yaml'
+      - '.github/scripts/stage-cloudflare-preview.*'
+  workflow_dispatch:
+    inputs:
+      build_node_apps:
+        description: 'Also build Node/Vite apps (e.g. wealth-simulator)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  deployments: write
+
+concurrency:
+  group: cloudflare-preview-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run preview staging unit tests
+        run: node --test .github/scripts/stage-cloudflare-preview.test.mjs
+
+      - name: Collect changed PR files
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+            const outPath = path.join(process.env.RUNNER_TEMP, 'changed-files.txt');
+            fs.writeFileSync(outPath, `${files.map((f) => f.filename).join('\n')}\n`, 'utf8');
+            core.info(`Recorded ${files.length} changed file(s) to ${outPath}`);
+
+      - name: Stage preview bundle
+        id: stage
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPO: ${{ github.repository }}
+          BUILD_ALL_NODE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node_apps && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          PREVIEW_DIR="${RUNNER_TEMP}/cf-preview"
+          MANIFEST_PATH="${RUNNER_TEMP}/cf-preview-manifest.json"
+          CHANGED_FILE="${RUNNER_TEMP}/changed-files.txt"
+
+          args=(
+            --out "$PREVIEW_DIR"
+            --manifest "$MANIFEST_PATH"
+            --repo "$REPO"
+            --commit-sha "$COMMIT_SHA"
+          )
+          if [ -n "$PR_NUMBER" ]; then
+            args+=(--pr-number "$PR_NUMBER")
+          fi
+          if [ -f "$CHANGED_FILE" ]; then
+            args+=(--changed-files "$CHANGED_FILE")
+          fi
+          if [ "$BUILD_ALL_NODE" = "true" ]; then
+            args+=(--build-all-node)
+          fi
+
+          node .github/scripts/stage-cloudflare-preview.mjs "${args[@]}"
+          echo "preview_dir=${PREVIEW_DIR}" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=${MANIFEST_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate Cloudflare secrets & ensure Pages project
+        id: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RAW_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            {
+              echo "### Cloudflare Pages Preview Setup Needed"
+              echo ""
+              echo "Add these repository secrets in **https://github.com/${REPO}/settings/secrets/actions**:"
+              echo ""
+              echo "1. \`CLOUDFLARE_API_TOKEN\` — Cloudflare Dashboard -> **My Profile -> API Tokens -> Create Token -> Create Custom Token** with permission **Account -> Cloudflare Pages -> Edit** (scoped to your account)."
+              echo "2. \`CLOUDFLARE_ACCOUNT_ID\` — Cloudflare Dashboard -> **Workers & Pages** (right sidebar)."
+              echo "3. *(Optional)* Repository variable \`CLOUDFLARE_PAGES_PROJECT\` to customize the Pages project name (defaults to \`ankel-apps-preview\`)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secrets. See the job summary for setup steps."
+            exit 1
+          fi
+
+          PROJECT_NAME="${RAW_PROJECT_NAME:-ankel-apps-preview}"
+          if ! [[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9-]{0,57}$ ]]; then
+            echo "::error::Invalid CLOUDFLARE_PAGES_PROJECT '${PROJECT_NAME}'. Must match ^[a-z0-9][a-z0-9-]{0,57}$."
+            exit 1
+          fi
+
+          if [ -n "$PR_NUMBER" ]; then
+            BRANCH_NAME="pr-${PR_NUMBER}"
+          else
+            BRANCH_NAME="$(printf '%s' "$REF_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-28 | sed -E 's/-+$//')"
+            if [ -z "$BRANCH_NAME" ]; then
+              BRANCH_NAME="manual"
+            fi
+          fi
+
+          RESP_FILE="$(mktemp)"
+          trap 'rm -f "$RESP_FILE"' EXIT
+
+          API_BASE="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
+          HTTP_CODE="$(curl -sS -o "$RESP_FILE" -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "${API_BASE}/${PROJECT_NAME}")"
+
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "Cloudflare Pages project '${PROJECT_NAME}' already exists."
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Creating Cloudflare Pages Direct Upload project '${PROJECT_NAME}'..."
+            PAYLOAD="$(jq -n --arg name "$PROJECT_NAME" '{name: $name, production_branch: "main"}')"
+            CREATE_CODE="$(curl -sS -o "$RESP_FILE" -w '%{http_code}' \
+              -X POST \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "${API_BASE}")"
+            if { [ "$CREATE_CODE" = "200" ] || [ "$CREATE_CODE" = "201" ]; } && jq -e '.success == true' "$RESP_FILE" >/dev/null 2>&1; then
+              echo "Created Cloudflare Pages project '${PROJECT_NAME}'."
+            else
+              ERR_DETAIL="$(jq -c '.errors // .' "$RESP_FILE" 2>/dev/null || cat "$RESP_FILE")"
+              echo "::error::Failed to create Cloudflare Pages project '${PROJECT_NAME}' (HTTP ${CREATE_CODE}): ${ERR_DETAIL}"
+              exit 1
+            fi
+          else
+            ERR_DETAIL="$(jq -c '.errors // .' "$RESP_FILE" 2>/dev/null || cat "$RESP_FILE")"
+            echo "::error::Failed to inspect Cloudflare Pages project '${PROJECT_NAME}' (HTTP ${HTTP_CODE}): ${ERR_DETAIL}"
+            exit 1
+          fi
+
+          echo "project_name=${PROJECT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Cloudflare Pages
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          packageManager: npm
+          command: pages deploy ${{ steps.stage.outputs.preview_dir }} --project-name=${{ steps.cloudflare.outputs.project_name }} --branch=${{ steps.cloudflare.outputs.branch }} --commit-dirty=true
+
+      - name: Publish preview links to PR & job summary
+        uses: actions/github-script@v7
+        env:
+          ALIAS_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+          MANIFEST_PATH: ${{ steps.stage.outputs.manifest_path }}
+          PROJECT_NAME: ${{ steps.cloudflare.outputs.project_name }}
+          BRANCH_NAME: ${{ steps.cloudflare.outputs.branch }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const marker = '<!-- cloudflare-pages-preview -->';
+            const trimSlash = (url) => (url || '').trim().replace(/\/+$/, '');
+            const aliasUrl = trimSlash(process.env.ALIAS_URL);
+            const deployUrl = trimSlash(process.env.DEPLOY_URL);
+            const primaryUrl = aliasUrl || deployUrl;
+            const manifest = JSON.parse(fs.readFileSync(process.env.MANIFEST_PATH, 'utf8'));
+            const shortSha = (process.env.COMMIT_SHA || '').slice(0, 7);
+
+            const deployedSet = new Set(manifest.deployedApps || []);
+            const changedDeployed = (manifest.changedApps || []).filter((name) => deployedSet.has(name));
+
+            const lines = [
+              marker,
+              '## Cloudflare Pages Preview',
+              '',
+            ];
+
+            if (primaryUrl) {
+              lines.push(`**Preview Launcher:** ${primaryUrl}/`);
+              lines.push('');
+            }
+
+            if (changedDeployed.length > 0 && primaryUrl) {
+              lines.push('### Changed apps in this PR');
+              for (const app of changedDeployed) {
+                lines.push(`- [\`${app}\`](${primaryUrl}/apps/${encodeURIComponent(app)}/)`);
+              }
+              lines.push('');
+            }
+
+            if (primaryUrl && (manifest.deployedApps || []).length > 0) {
+              lines.push('<details>');
+              lines.push(`<summary>All deployed apps (${manifest.deployedApps.length})</summary>`);
+              lines.push('');
+              for (const app of manifest.deployedApps) {
+                lines.push(`- [\`${app}\`](${primaryUrl}/apps/${encodeURIComponent(app)}/)`);
+              }
+              if ((manifest.skippedApps || []).length > 0) {
+                lines.push('');
+                lines.push(`Skipped unchanged Node/Vite app(s): ${manifest.skippedApps.map((a) => `\`${a}\``).join(', ')}`);
+              }
+              lines.push('');
+              lines.push('</details>');
+              lines.push('');
+            }
+
+            lines.push('| Field | Value |');
+            lines.push('| :--- | :--- |');
+            lines.push(`| Project | \`${process.env.PROJECT_NAME}\` (\`${process.env.BRANCH_NAME}\`) |`);
+            if (shortSha) {
+              lines.push(`| Commit | \`${shortSha}\` |`);
+            }
+            if (aliasUrl) {
+              lines.push(`| Branch Alias | ${aliasUrl}/ |`);
+            }
+            if (deployUrl) {
+              lines.push(`| Immutable Deploy | ${deployUrl}/ |`);
+            }
+
+            if (aliasUrl && deployUrl && aliasUrl !== deployUrl) {
+              lines.push('');
+              lines.push('> Tip: On a brand-new Pages project, branch-alias TLS may take a minute or two to provision. Use the **Immutable Deploy** URL if the branch alias briefly shows an SSL error.');
+            }
+
+            const body = `${lines.join('\n')}\n`;
+            await core.summary.addRaw(body).write();
+
+            if (context.eventName === 'pull_request') {
+              const issueNumber = context.payload.pull_request.number;
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                per_page: 100,
+              });
+              const existing = comments.find(
+                (c) => c.body && c.body.includes(marker),
+              );
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+                core.info(`Updated PR preview comment ${existing.id}.`);
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  body,
+                });
+                core.info('Created PR preview comment.');
+              }
+            }
