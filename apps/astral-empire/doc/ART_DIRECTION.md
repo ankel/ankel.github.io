@@ -1,0 +1,22 @@
+# Astral Empire — Art Direction
+
+## Core Visual Style: Cinematic Concept Illustration
+All building artwork in **Astral Empire** uses a single unified **Cinematic Concept Illustration** style:
+- Moody, painterly hard-surface sci-fi concept art (inspired by *Homeworld*, *Sid Meier's Alpha Centauri*, and *Simon Stålenhag*).
+- Monumental industrial scale with tiny catwalks, cranes, or vehicles to convey mass.
+- Weathered metallic surfaces, atmospheric haze, and rich environmental storytelling.
+- Clean square (`1:1`) compositions with **no text, watermarks, or UI frames**.
+
+## Alternating Day / Night Rhythm
+To keep the row-by-row planet screen visually dynamic and readable (especially for solar infrastructure), building rows **alternate between daytime/sunlit and nighttime/twilight lighting**:
+
+| Row | Building | File | Lighting |
+| :--- | :--- | :--- | :--- |
+| **1** | Solar Array | `assets/art/solar.jpg` | **Bright Daytime** (crisp sunlit sky, blazing solar glare) |
+| **2** | Storage Depot | `assets/art/storage_depot.jpg` | **Golden Dusk / Twilight** (amber horizon, glowing bays) |
+| **3** | Ferrite Miner | `assets/art/ferrite_miner.jpg` | **Deep Starry Night** (volumetric cyan/amber work beams) |
+| **4** | Silicate Extractor | `assets/art/silicate_extractor.jpg` | **Bright Daytime** (sunlit quartz dust plumes) |
+| **5** | Volatile Harvester | `assets/art/volatile_harvester.jpg` | **Deep Starry Night** (cyan vapor vents, frosted crater) |
+| **6** | Orbital Survey Beacon | `assets/art/orbital_beacon.jpg` | **Bright Morning Daylight** (clear sunlit sky, wispy clouds) |
+
+> **Future Tiers Note**: When generating artwork for Tier-2, Tier-3, and Tier-4 structures, continue alternating bright daylight / golden hour with starry night / atmospheric dusk scenes so adjacent rows contrast clearly.

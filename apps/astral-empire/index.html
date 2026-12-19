@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Astral Empire — A seeded 4X space idle game starting on a Tier-1 rocky world.">
+  <title>Astral Empire — Tier-1 Colony</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Static cross-flare starry sky canvas -->
+  <canvas id="starCanvas" aria-hidden="true"></canvas>
+
+  <main class="app-shell">
+    <section class="command-card" aria-label="Astral Empire Colony Command">
+      <!-- Top Header -->
+      <header class="app-header">
+        <div class="brand-block">
+          <div class="brand-title-row">
+            <img src="favicon.svg" alt="" class="brand-logo" width="30" height="30">
+            <h1 class="app-title">Astral Empire</h1>
+            <span class="tier-pill">Tier-1 Milestone</span>
+            <span id="devModePill" class="dev-pill" hidden>Dev Mode</span>
+          </div>
+          <div class="planet-meta">
+            <span id="planetName" class="planet-name">Initializing...</span>
+            <span class="meta-dot" aria-hidden="true">•</span>
+            <span id="planetClass">Tier-1 Rocky Barren</span>
+            <span class="meta-dot" aria-hidden="true">•</span>
+            <button type="button" id="copySeedBtn" class="seed-copy-btn interactive-scale" title="Copy colony seed">
+              <span>Seed:</span>
+              <strong id="seedValue">----</strong>
+            </button>
+          </div>
+        </div>
+
+        <div class="header-controls">
+          <button type="button" id="openResetBtn" class="btn btn-secondary interactive-scale">New Seed</button>
+        </div>
+      </header>
+
+      <!-- Main Accessible Tabs (Technology Tree leftmost, Planet default active) -->
+      <div class="tabs">
+        <div class="tablist" role="tablist" aria-label="Colony views">
+          <button type="button" role="tab" id="tab-tech" aria-selected="false">Technology Tree</button>
+          <button type="button" role="tab" id="tab-planet" aria-selected="true">Planet</button>
+        </div>
+
+        <!-- Tab Panel 1: Technology Tree -->
+        <div role="tabpanel" id="panel-tech" aria-labelledby="tab-tech" hidden>
+          <div class="panel-inner" id="techPanelContent"></div>
+        </div>
+
+        <!-- Tab Panel 2: Planet (default active) -->
+        <div role="tabpanel" id="panel-planet" aria-labelledby="tab-planet">
+          <div class="panel-inner">
+            <!-- Victory Banner (shown when Milestone 1 is complete) -->
+            <div id="victoryBanner" class="victory-banner" hidden>
+              <div>
+                <strong>Orbital Survey Beacon Online!</strong>
+                <span>Milestone 1 complete — neighboring solar sectors are ready for Milestone 2 expansion.</span>
+              </div>
+              <button type="button" id="victoryNewSeedBtn" class="btn btn-primary interactive-scale">Start New Seed</button>
+            </div>
+
+            <!-- Single Compact Storage & Power Line -->
+            <section class="storage-line" aria-label="Planetary storage and power">
+              <div id="powerItem" class="storage-item">
+                <span class="storage-dot power" aria-hidden="true"></span>
+                <span class="storage-label">Power</span>
+                <strong class="storage-val"><span id="powerSupply">3.0</span>/<span id="powerDemand">0.0</span> MW</strong>
+                <span id="powerStatus" class="storage-badge is-stable">100%</span>
+              </div>
+
+              <div id="ferriteItem" class="storage-item">
+                <span class="storage-dot ferrite" aria-hidden="true"></span>
+                <span class="storage-label">Ferrite</span>
+                <strong class="storage-val"><span id="resFerrite">20</span>/<span id="capFerrite">200</span></strong>
+                <span id="rateFerrite" class="storage-rate">+0.5/s</span>
+              </div>
+
+              <div id="silicatesItem" class="storage-item" hidden>
+                <span class="storage-dot silicates" aria-hidden="true"></span>
+                <span class="storage-label">Silicates</span>
+                <strong class="storage-val"><span id="resSilicates">0</span>/<span id="capSilicates">200</span></strong>
+                <span id="rateSilicates" class="storage-rate">+0.0/s</span>
+              </div>
+
+              <div id="volatilesItem" class="storage-item" hidden>
+                <span class="storage-dot volatiles" aria-hidden="true"></span>
+                <span class="storage-label">Volatiles</span>
+                <strong class="storage-val"><span id="resVolatiles">0</span>/<span id="capVolatiles">200</span></strong>
+                <span id="rateVolatiles" class="storage-rate">+0.0/s</span>
+              </div>
+            </section>
+
+            <!-- Row-by-Row Building List (Solar, Storage, Ferrite, Silicate, Volatile, Beacon) -->
+            <div id="buildingsList" class="buildings-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="app-footer">
+        <span id="saveStatus">Saved locally in browser</span>
+        <span id="statsSummary">Play time: 0s</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Native <dialog> — Reset / New Seed -->
+  <dialog id="resetDialog" class="modal-dialog" aria-labelledby="resetTitle">
+    <form method="dialog">
+      <div class="modal-body">
+        <h1 id="resetTitle" class="modal-title">Start a New Colony Seed?</h1>
+        <p class="modal-text">This clears your current local save and generates a fresh Tier-1 starter planet with new randomized yields (90%–150%).</p>
+        <div class="modal-field">
+          <label for="customSeedInput">Optional custom seed (leave blank for random)</label>
+          <input id="customSeedInput" type="text" maxlength="32" placeholder="e.g. AE-NOVA-2026" autocomplete="off">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="cancelResetBtn" class="btn btn-secondary interactive-scale" autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-danger interactive-scale">Reset &amp; Start</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native <dialog> — Offline Catch-Up Summary -->
+  <dialog id="offlineDialog" class="modal-dialog" aria-labelledby="offlineTitle">
+    <form method="dialog">
+      <div class="modal-body">
+        <h1 id="offlineTitle" class="modal-title">Welcome Back, Commander</h1>
+        <p id="offlineElapsedText" class="modal-text">Your colony continued operating while you were away.</p>
+        <div id="offlineGainsBox" class="modal-stats-box"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" value="ok" class="btn btn-primary interactive-scale" autofocus>Resume Command</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native <dialog> — Milestone 1 Victory -->
+  <dialog id="victoryDialog" class="modal-dialog" aria-labelledby="victoryTitle">
+    <form method="dialog">
+      <div class="modal-body">
+        <h1 id="victoryTitle" class="modal-title">Milestone 1 Complete!</h1>
+        <p id="victoryText" class="modal-text">Your Orbital Survey Beacon is online at 100% grid efficiency and is now transmitting deep-space telemetry.</p>
+        <div id="victoryStatsBox" class="modal-stats-box"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" value="continue" class="btn btn-secondary interactive-scale" autofocus>Keep Exploring</button>
+        <button type="submit" value="newseed" class="btn btn-primary interactive-scale">Start New Seed</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="starfield.js"></script>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

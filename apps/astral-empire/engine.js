@@ -1,0 +1,814 @@
+/**
+ * Astral Empire — Core Seeded Simulation & Economy Engine.
+ * Works natively in both browser (window.AstralEngine) and Node.js / Bun (module.exports).
+ */
+(function () {
+  'use strict';
+
+  const SAVE_VERSION = 1;
+  const SAVE_KEY = 'astral_empire_save_v1';
+  const MAX_OFFLINE_SECONDS = 86400; // 24 hours
+  const BASE_POWER_SUPPLY = 3.0; // Colony Lander baseline MW
+  const BASE_FERRITE_TRICKLE = 0.5; // Emergency trickle only while ferrite_miner === 0
+  const BASE_STORAGE_CAP = 200; // Unified cap across all resources at Storage Depot Lv 0
+  const MANUAL_GATHER_AMOUNT = 5; // Retained for engine compatibility
+
+  const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  const PLANET_PREFIXES = [
+    'Vanguard', 'Cygnus', 'Kepler', 'Aurelia', 'Helios', 'Kestrel',
+    'Meridian', 'Hyperion', 'Solace', 'Vesper', 'Talos', 'Orion',
+    'Astra', 'Nereid', 'Caelum', 'Tharsis', 'Borealis', 'Zenith'
+  ];
+
+  const PLANET_ORBITS = ['a', 'b', 'c', 'd', 'e'];
+
+  const RESOURCE_KEYS = ['ferrite', 'silicates', 'volatiles'];
+
+  const BUILDING_ORDER = [
+    'solar',
+    'storage_depot',
+    'ferrite_miner',
+    'silicate_extractor',
+    'volatile_harvester',
+    'orbital_beacon'
+  ];
+
+  function getUnifiedStorageCap(level) {
+    const L = Math.max(0, Math.floor(Number(level) || 0));
+    return BASE_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
+  }
+
+  const BUILDING_DEFS = {
+    solar: {
+      id: 'solar',
+      name: 'Solar Array',
+      shortDesc: 'Converts stellar irradiance into continuous MW grid capacity.',
+      requiresTech: null,
+      maxLevel: Infinity,
+      baseOutput: 12,
+      outputResource: 'power',
+      powerDrawPerLevel: 0,
+      getCost(level) {
+        const n = level + 1;
+        return { ferrite: 4 * Math.pow(n, 3) };
+      },
+      getDuration(level) {
+        const n = level + 1;
+        return 2 * Math.pow(n, 2);
+      }
+    },
+    storage_depot: {
+      id: 'storage_depot',
+      name: 'Storage Depot',
+      shortDesc: 'Expands pressurized surface vaults equally for all Tier-1 resources.',
+      requiresTech: 'silicates_and_storage',
+      maxLevel: Infinity,
+      baseOutput: 0,
+      outputResource: null,
+      powerDrawPerLevel: 0,
+      getCost(level) {
+        const n = level + 1;
+        return {
+          ferrite: 12 * Math.pow(n, 3),
+          silicates: 6 * Math.pow(n, 3)
+        };
+      },
+      getDuration(level) {
+        const n = level + 1;
+        return 3 * Math.pow(n, 2);
+      }
+    },
+    ferrite_miner: {
+      id: 'ferrite_miner',
+      name: 'Ferrite Miner',
+      shortDesc: 'Excavates dense iron-rich basalt regolith for colony structures.',
+      requiresTech: null,
+      maxLevel: Infinity,
+      baseOutput: 2.5,
+      outputResource: 'ferrite',
+      powerDrawPerLevel: 4,
+      getCost(level) {
+        const n = level + 1;
+        return { ferrite: 6 * Math.pow(n, 3) };
+      },
+      getDuration(level) {
+        const n = level + 1;
+        return 3 * Math.pow(n, 2);
+      }
+    },
+    silicate_extractor: {
+      id: 'silicate_extractor',
+      name: 'Silicate Extractor',
+      shortDesc: 'Refines crystalline sands for solar optics, storage liners, and sensors.',
+      requiresTech: 'silicates_and_storage',
+      maxLevel: Infinity,
+      baseOutput: 1.8,
+      outputResource: 'silicates',
+      powerDrawPerLevel: 6,
+      getCost(level) {
+        const n = level + 1;
+        if (n === 1) return { ferrite: 24 };
+        return {
+          ferrite: 10 * Math.pow(n, 3),
+          silicates: 5 * Math.pow(n, 3)
+        };
+      },
+      getDuration(level) {
+        const n = level + 1;
+        return 4 * Math.pow(n, 2);
+      }
+    },
+    volatile_harvester: {
+      id: 'volatile_harvester',
+      name: 'Volatile Harvester',
+      shortDesc: 'Captures subsurface ice and cryo-gases for propellant and telemetry.',
+      requiresTech: 'volatiles',
+      maxLevel: Infinity,
+      baseOutput: 1.2,
+      outputResource: 'volatiles',
+      powerDrawPerLevel: 8,
+      getCost(level) {
+        const n = level + 1;
+        if (n === 1) return { ferrite: 40, silicates: 25 };
+        return {
+          ferrite: 14 * Math.pow(n, 3),
+          silicates: 9 * Math.pow(n, 3),
+          volatiles: 4 * Math.pow(n, 3)
+        };
+      },
+      getDuration(level) {
+        const n = level + 1;
+        return 5 * Math.pow(n, 2);
+      }
+    },
+    orbital_beacon: {
+      id: 'orbital_beacon',
+      name: 'Orbital Survey Beacon',
+      shortDesc: 'Deep-space telemetry spire that charts neighboring worlds for Milestone 1.',
+      requiresTech: 'orbital_beacon',
+      maxLevel: 1,
+      baseOutput: 0,
+      outputResource: null,
+      powerDrawPerLevel: 20,
+      getCost(level) {
+        if (level >= 1) return {};
+        return {
+          ferrite: 1000,
+          silicates: 750,
+          volatiles: 450
+        };
+      },
+      getDuration(level) {
+        if (level >= 1) return 0;
+        return 45;
+      }
+    }
+  };
+
+  const TECH_ORDER = ['silicates_and_storage', 'volatiles', 'orbital_beacon'];
+
+  const TECH_DEFS = {
+    silicates_and_storage: {
+      id: 'silicates_and_storage',
+      name: 'Silicate Extraction & Depot Logistics',
+      shortDesc: 'Unlocks Silicate Extractor and pressurized Storage Depots.',
+      unlocks: ['Silicate Extractor', 'Storage Depot'],
+      requiresBuilding: { id: 'ferrite_miner', level: 3 },
+      requiresTech: null,
+      cost: { ferrite: 120 },
+      duration: 10
+    },
+    volatiles: {
+      id: 'volatiles',
+      name: 'Cryo-Volatile Harvesting',
+      shortDesc: 'Unlocks Volatile Harvester to capture ice and propellant reserves.',
+      unlocks: ['Volatile Harvester'],
+      requiresBuilding: { id: 'silicate_extractor', level: 3 },
+      requiresTech: 'silicates_and_storage',
+      cost: { ferrite: 300, silicates: 180 },
+      duration: 20
+    },
+    orbital_beacon: {
+      id: 'orbital_beacon',
+      name: 'Orbital Survey Telemetry',
+      shortDesc: 'Unlocks the Orbital Survey Beacon — Milestone 1 victory structure.',
+      unlocks: ['Orbital Survey Beacon'],
+      requiresBuilding: { id: 'volatile_harvester', level: 3 },
+      requiresTech: 'volatiles',
+      cost: { ferrite: 550, silicates: 400, volatiles: 250 },
+      duration: 30
+    }
+  };
+
+  /**
+   * xmur3 string hash producing a deterministic 32-bit seed generator.
+   */
+  function xmur3(str) {
+    let h = 1779033703 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+      h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+      h = (h << 13) | (h >>> 19);
+    }
+    return function () {
+      h = Math.imul(h ^ (h >>> 16), 2246822507);
+      h = Math.imul(h ^ (h >>> 13), 3266489909);
+      h ^= h >>> 16;
+      return h >>> 0;
+    };
+  }
+
+  /**
+   * mulberry32 PRNG returning floats in [0, 1).
+   */
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function createRng(seedString) {
+    const normalized = normalizeSeed(seedString);
+    const seedFn = xmur3(normalized);
+    return mulberry32(seedFn());
+  }
+
+  function normalizeSeed(seedString) {
+    if (typeof seedString !== 'string') return '';
+    return seedString.trim().toUpperCase().slice(0, 32);
+  }
+
+  /**
+   * Generates a readable uppercase seed like AE-XXXX-XXXX.
+   */
+  function generateRandomSeed() {
+    const pick = () => {
+      if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.getRandomValues) {
+        const arr = new Uint32Array(1);
+        globalThis.crypto.getRandomValues(arr);
+        return SEED_ALPHABET[arr[0] % SEED_ALPHABET.length];
+      }
+      return SEED_ALPHABET[Math.floor(Math.random() * SEED_ALPHABET.length)];
+    };
+    let a = '';
+    let b = '';
+    for (let i = 0; i < 4; i++) {
+      a += pick();
+      b += pick();
+    }
+    return `AE-${a}-${b}`;
+  }
+
+  /**
+   * Smooth log-uniform multiplier roll.
+   * Guarantees exact 50% probability in [min, 1.0] and 50% in [1.0, max].
+   */
+  function rollMultiplier(rng, min = 0.5, max = 2.0) {
+    const u = rng();
+    const raw = u < 0.5
+      ? Math.pow(min, 1 - 2 * u)
+      : Math.pow(max, 2 * u - 1);
+    const rounded = Math.round(raw * 100) / 100;
+    return Math.min(max, Math.max(min, rounded));
+  }
+
+  function generatePlanet(seedString, options = {}) {
+    const isStarter = options.isStarter !== undefined ? Boolean(options.isStarter) : true;
+    const tier = options.tier || 1;
+    const rng = createRng(seedString);
+
+    const prefix = PLANET_PREFIXES[Math.floor(rng() * PLANET_PREFIXES.length)];
+    const number = 1 + Math.floor(rng() * 89);
+    const orbit = PLANET_ORBITS[Math.floor(rng() * PLANET_ORBITS.length)];
+    const minMult = isStarter ? 0.9 : 0.5;
+    const maxMult = isStarter ? 1.5 : 2.0;
+
+    return {
+      name: `${prefix}-${number}${orbit}`,
+      tier,
+      classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
+      multipliers: {
+        power: rollMultiplier(rng, minMult, maxMult),
+        ferrite: rollMultiplier(rng, minMult, maxMult),
+        silicates: rollMultiplier(rng, minMult, maxMult),
+        volatiles: rollMultiplier(rng, minMult, maxMult)
+      }
+    };
+  }
+
+  function createNewGame(customSeed, nowMs = Date.now()) {
+    const cleaned = normalizeSeed(customSeed);
+    const seed = cleaned.length > 0 ? cleaned : generateRandomSeed();
+
+    return {
+      version: SAVE_VERSION,
+      seed,
+      planet: generatePlanet(seed, { isStarter: true, tier: 1 }),
+      resources: {
+        ferrite: 20,
+        silicates: 0,
+        volatiles: 0
+      },
+      buildings: {
+        solar: 0,
+        storage_depot: 0,
+        ferrite_miner: 0,
+        silicate_extractor: 0,
+        volatile_harvester: 0,
+        orbital_beacon: 0
+      },
+      tech: {
+        silicates_and_storage: false,
+        volatiles: false,
+        orbital_beacon: false
+      },
+      activeBuilds: {
+        buildings: {},
+        tech: {}
+      },
+      techTabUnlocked: false,
+      milestoneWon: false,
+      milestoneWonAt: null,
+      stats: {
+        totalFerrite: 20,
+        totalSilicates: 0,
+        totalVolatiles: 0,
+        manualClicks: 0,
+        playTimeSeconds: 0
+      },
+      createdAt: nowMs,
+      lastTickAt: nowMs
+    };
+  }
+
+  function ensureActiveBuilds(state) {
+    if (!state.activeBuilds || typeof state.activeBuilds !== 'object') {
+      state.activeBuilds = { buildings: {}, tech: {} };
+    }
+    if (!state.activeBuilds.buildings || typeof state.activeBuilds.buildings !== 'object') {
+      state.activeBuilds.buildings = {};
+    }
+    if (!state.activeBuilds.tech || typeof state.activeBuilds.tech !== 'object') {
+      state.activeBuilds.tech = {};
+    }
+    return state.activeBuilds;
+  }
+
+  function getStorageCaps(state) {
+    const cap = getUnifiedStorageCap(state.buildings.storage_depot || 0);
+    return {
+      ferrite: cap,
+      silicates: cap,
+      volatiles: cap
+    };
+  }
+
+  function getDerivedRates(state) {
+    const caps = getStorageCaps(state);
+    const mult = state.planet.multipliers;
+    const b = state.buildings;
+
+    const solarSupply = b.solar * BUILDING_DEFS.solar.baseOutput * mult.power;
+    const powerSupply = BASE_POWER_SUPPLY + solarSupply;
+
+    let powerDemand = 0;
+    for (const id of BUILDING_ORDER) {
+      powerDemand += (b[id] || 0) * BUILDING_DEFS[id].powerDrawPerLevel;
+    }
+
+    const gridEfficiency = powerDemand <= 0 ? 1 : Math.min(1, powerSupply / powerDemand);
+    const isBrownout = powerDemand > powerSupply + 1e-9;
+
+    const ferriteTrickle = b.ferrite_miner === 0 ? BASE_FERRITE_TRICKLE : 0;
+
+    const rates = {
+      ferrite: ferriteTrickle + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
+      silicates: b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency,
+      volatiles: b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency
+    };
+
+    const baseRates = {
+      ferrite: ferriteTrickle + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite,
+      silicates: b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates,
+      volatiles: b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles
+    };
+
+    return {
+      caps,
+      cap: caps.ferrite,
+      basePowerSupply: BASE_POWER_SUPPLY,
+      solarSupply,
+      powerSupply,
+      powerDemand,
+      powerNet: powerSupply - powerDemand,
+      gridEfficiency,
+      isBrownout,
+      rates,
+      baseRates
+    };
+  }
+
+  function getBuildingCost(state, buildingId) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return null;
+    const level = state.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return null;
+    return def.getCost(level);
+  }
+
+  function getBuildingDuration(state, buildingId) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return 0;
+    const level = state.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return 0;
+    return def.getDuration(level);
+  }
+
+  function canAfford(state, cost) {
+    if (!cost) return false;
+    for (const key of Object.keys(cost)) {
+      if ((state.resources[key] || 0) + 1e-9 < cost[key]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function spendResources(state, cost) {
+    for (const key of Object.keys(cost)) {
+      state.resources[key] = Math.max(0, (state.resources[key] || 0) - cost[key]);
+    }
+  }
+
+  function isBuildingUnlocked(state, buildingId, unlockAll = false) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return false;
+    if (unlockAll) return true;
+    if (!def.requiresTech) return true;
+    return Boolean(state.tech[def.requiresTech]);
+  }
+
+  function canUpgradeBuilding(state, buildingId, unlockAll = false) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return false;
+    if (!isBuildingUnlocked(state, buildingId, unlockAll)) return false;
+    const active = ensureActiveBuilds(state);
+    if (active.buildings[buildingId]) return false;
+    const level = state.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return false;
+    const cost = def.getCost(level);
+    return canAfford(state, cost);
+  }
+
+  /**
+   * Starts a building upgrade timer. Resources are spent immediately;
+   * building level and production rate stay at the previous level until complete.
+   */
+  function startBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false) {
+    if (!canUpgradeBuilding(state, buildingId, unlockAll)) return false;
+    const level = state.buildings[buildingId] || 0;
+    const def = BUILDING_DEFS[buildingId];
+    const cost = def.getCost(level);
+    const duration = def.getDuration(level);
+    spendResources(state, cost);
+
+    const active = ensureActiveBuilds(state);
+    active.buildings[buildingId] = {
+      progress: 0,
+      duration,
+      targetLevel: level + 1
+    };
+
+    state.lastTickAt = nowMs;
+    return true;
+  }
+
+  function isTechPrereqMet(state, techId, unlockAll = false) {
+    const def = TECH_DEFS[techId];
+    if (!def) return false;
+    if (unlockAll) return true;
+    if (def.requiresTech && !state.tech[def.requiresTech]) return false;
+    if (def.requiresBuilding) {
+      const current = state.buildings[def.requiresBuilding.id] || 0;
+      if (current < def.requiresBuilding.level) return false;
+    }
+    return true;
+  }
+
+  function canResearchTech(state, techId, unlockAll = false) {
+    const def = TECH_DEFS[techId];
+    if (!def) return false;
+    if (state.tech[techId]) return false;
+    const active = ensureActiveBuilds(state);
+    if (active.tech[techId]) return false;
+    if (!isTechPrereqMet(state, techId, unlockAll)) return false;
+    return canAfford(state, def.cost);
+  }
+
+  /**
+   * Starts a tech research timer. Resources are spent immediately;
+   * downstream unlocks activate only when progress reaches duration.
+   */
+  function startTechResearch(state, techId, nowMs = Date.now(), unlockAll = false) {
+    if (!canResearchTech(state, techId, unlockAll)) return false;
+    const def = TECH_DEFS[techId];
+    spendResources(state, def.cost);
+
+    const active = ensureActiveBuilds(state);
+    active.tech[techId] = {
+      progress: 0,
+      duration: def.duration
+    };
+
+    state.lastTickAt = nowMs;
+    return true;
+  }
+
+  function manualGather(state, nowMs = Date.now()) {
+    const caps = getStorageCaps(state);
+    const before = state.resources.ferrite;
+    const after = Math.min(caps.ferrite, before + MANUAL_GATHER_AMOUNT);
+    const gained = Math.max(0, after - before);
+    state.resources.ferrite = after;
+    state.stats.totalFerrite += gained;
+    state.stats.manualClicks += 1;
+    state.lastTickAt = nowMs;
+    return gained;
+  }
+
+  /**
+   * Advances resources and active build/research timers using sub-steps
+   * whenever a construction or research finishes inside dtSeconds.
+   * Each active build/research gains +1 progress per in-game second.
+   */
+  function tick(state, dtSeconds, nowMs = Date.now()) {
+    const active = ensureActiveBuilds(state);
+    const gained = { ferrite: 0, silicates: 0, volatiles: 0 };
+    const completedBuildings = [];
+    const completedTechs = [];
+
+    if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
+      state.lastTickAt = nowMs;
+      return { gained, completedBuildings, completedTechs };
+    }
+
+    let remaining = dtSeconds;
+    let guard = 0;
+
+    while (remaining > 1e-9 && guard < 100) {
+      guard++;
+      let stepDt = remaining;
+
+      for (const bId of Object.keys(active.buildings)) {
+        const job = active.buildings[bId];
+        const left = job.duration - job.progress;
+        if (left < stepDt) stepDt = Math.max(0, left);
+      }
+      for (const tId of Object.keys(active.tech)) {
+        const job = active.tech[tId];
+        const left = job.duration - job.progress;
+        if (left < stepDt) stepDt = Math.max(0, left);
+      }
+
+      if (stepDt > 0) {
+        const derived = getDerivedRates(state);
+        for (const key of RESOURCE_KEYS) {
+          const delta = derived.rates[key] * stepDt;
+          if (delta <= 0) continue;
+          const before = state.resources[key];
+          const after = Math.min(derived.caps[key], before + delta);
+          const actual = Math.max(0, after - before);
+          state.resources[key] = after;
+          gained[key] += actual;
+          const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
+          state.stats[statKey] = (state.stats[statKey] || 0) + actual;
+        }
+        state.stats.playTimeSeconds = (state.stats.playTimeSeconds || 0) + stepDt;
+      }
+
+      for (const bId of Object.keys(active.buildings)) {
+        const job = active.buildings[bId];
+        job.progress += stepDt;
+        if (job.progress >= job.duration - 1e-9) {
+          state.buildings[bId] = job.targetLevel;
+          delete active.buildings[bId];
+          completedBuildings.push({ id: bId, level: state.buildings[bId] });
+          if (state.buildings.ferrite_miner >= 3) {
+            state.techTabUnlocked = true;
+          }
+        }
+      }
+
+      for (const tId of Object.keys(active.tech)) {
+        const job = active.tech[tId];
+        job.progress += stepDt;
+        if (job.progress >= job.duration - 1e-9) {
+          state.tech[tId] = true;
+          state.techTabUnlocked = true;
+          delete active.tech[tId];
+          completedTechs.push({ id: tId });
+        }
+      }
+
+      const stepDerived = getDerivedRates(state);
+      if (!state.milestoneWon && state.buildings.orbital_beacon >= 1 && stepDerived.gridEfficiency >= 1 - 1e-9) {
+        state.milestoneWon = true;
+        state.milestoneWonAt = nowMs;
+      }
+
+      remaining -= stepDt;
+    }
+
+    const postDerived = getDerivedRates(state);
+    if (!state.milestoneWon && state.buildings.orbital_beacon >= 1 && postDerived.gridEfficiency >= 1 - 1e-9) {
+      state.milestoneWon = true;
+      state.milestoneWonAt = nowMs;
+    }
+
+    state.lastTickAt = nowMs;
+    return { gained, completedBuildings, completedTechs };
+  }
+
+  function simulateOfflineProgress(state, nowMs = Date.now(), maxOfflineSeconds = MAX_OFFLINE_SECONDS) {
+    const rawElapsed = Math.max(0, (nowMs - (state.lastTickAt || nowMs)) / 1000);
+    const capped = rawElapsed > maxOfflineSeconds;
+    const elapsedSec = Math.min(maxOfflineSeconds, rawElapsed);
+
+    if (elapsedSec < 5) {
+      state.lastTickAt = nowMs;
+      return {
+        elapsedSec: 0,
+        capped: false,
+        gained: { ferrite: 0, silicates: 0, volatiles: 0 },
+        completedBuildings: [],
+        completedTechs: []
+      };
+    }
+
+    const result = tick(state, elapsedSec, nowMs);
+    return {
+      elapsedSec,
+      capped,
+      gained: result.gained,
+      completedBuildings: result.completedBuildings,
+      completedTechs: result.completedTechs
+    };
+  }
+
+  function finiteNonNeg(value, fallback = 0) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  }
+
+  function finiteMultiplier(value, fallback = 1) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.max(0.1, Math.min(10, n));
+  }
+
+  function validateLoadedState(raw, nowMs = Date.now()) {
+    if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) {
+      return null;
+    }
+    if (
+      !raw.seed ||
+      !raw.planet || typeof raw.planet !== 'object' ||
+      !raw.planet.multipliers || typeof raw.planet.multipliers !== 'object' ||
+      !raw.resources || typeof raw.resources !== 'object' ||
+      !raw.buildings || typeof raw.buildings !== 'object' ||
+      !raw.tech || typeof raw.tech !== 'object'
+    ) {
+      return null;
+    }
+    const createdAt = finiteNonNeg(raw.createdAt, nowMs) || nowMs;
+    const base = createNewGame(raw.seed, createdAt);
+    const tierVal = Number(raw.planet.tier);
+    base.planet = {
+      name: String(raw.planet.name || base.planet.name),
+      tier: Number.isFinite(tierVal) && tierVal >= 1 ? Math.floor(tierVal) : 1,
+      classification: String(raw.planet.classification || 'Tier-1 Rocky Barren'),
+      multipliers: {
+        power: finiteMultiplier(raw.planet.multipliers.power, 1),
+        ferrite: finiteMultiplier(raw.planet.multipliers.ferrite, 1),
+        silicates: finiteMultiplier(raw.planet.multipliers.silicates, 1),
+        volatiles: finiteMultiplier(raw.planet.multipliers.volatiles, 1)
+      }
+    };
+    for (const key of RESOURCE_KEYS) {
+      base.resources[key] = finiteNonNeg(raw.resources[key], 0);
+    }
+    for (const id of BUILDING_ORDER) {
+      const def = BUILDING_DEFS[id];
+      const rawVal = Number(raw.buildings[id]);
+      const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+      base.buildings[id] = Math.min(def.maxLevel === Infinity ? 999 : def.maxLevel, val);
+    }
+    for (const id of TECH_ORDER) {
+      base.tech[id] = Boolean(raw.tech[id]);
+    }
+    // Restore active parallel construction / research timers
+    if (raw.activeBuilds && typeof raw.activeBuilds === 'object') {
+      if (raw.activeBuilds.buildings && typeof raw.activeBuilds.buildings === 'object') {
+        for (const id of BUILDING_ORDER) {
+          const def = BUILDING_DEFS[id];
+          const job = raw.activeBuilds.buildings[id];
+          if (!job || typeof job !== 'object') continue;
+          const duration = Number(job.duration);
+          const targetLevel = Number(job.targetLevel);
+          const progress = finiteNonNeg(job.progress, 0);
+          if (
+            base.buildings[id] < def.maxLevel &&
+            Number.isFinite(duration) && duration > 0 &&
+            Number.isFinite(targetLevel) && Math.floor(targetLevel) > base.buildings[id]
+          ) {
+            base.activeBuilds.buildings[id] = {
+              progress: Math.min(duration, progress),
+              duration,
+              targetLevel: base.buildings[id] + 1
+            };
+          }
+        }
+      }
+      if (raw.activeBuilds.tech && typeof raw.activeBuilds.tech === 'object') {
+        for (const id of TECH_ORDER) {
+          const job = raw.activeBuilds.tech[id];
+          if (!job || typeof job !== 'object') continue;
+          const duration = Number(job.duration);
+          const progress = finiteNonNeg(job.progress, 0);
+          if (Number.isFinite(duration) && duration > 0 && !base.tech[id]) {
+            base.activeBuilds.tech[id] = {
+              progress: Math.min(duration, progress),
+              duration
+            };
+          }
+        }
+      }
+    }
+    base.techTabUnlocked = Boolean(raw.techTabUnlocked) || base.buildings.ferrite_miner >= 3;
+    base.milestoneWon = Boolean(raw.milestoneWon);
+    const wonAt = Number(raw.milestoneWonAt);
+    base.milestoneWonAt = raw.milestoneWonAt !== null && raw.milestoneWonAt !== undefined && Number.isFinite(wonAt) && wonAt > 0
+      ? wonAt
+      : null;
+    const rawStats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
+    base.stats = {
+      totalFerrite: finiteNonNeg(rawStats.totalFerrite, 0),
+      totalSilicates: finiteNonNeg(rawStats.totalSilicates, 0),
+      totalVolatiles: finiteNonNeg(rawStats.totalVolatiles, 0),
+      manualClicks: Math.floor(finiteNonNeg(rawStats.manualClicks, 0)),
+      playTimeSeconds: finiteNonNeg(rawStats.playTimeSeconds, 0)
+    };
+    base.createdAt = createdAt;
+    base.lastTickAt = finiteNonNeg(raw.lastTickAt, nowMs) || nowMs;
+    return base;
+  }
+
+  const AstralEngine = {
+    SAVE_VERSION,
+    SAVE_KEY,
+    MAX_OFFLINE_SECONDS,
+    BASE_POWER_SUPPLY,
+    BASE_FERRITE_TRICKLE,
+    BASE_STORAGE_CAP,
+    MANUAL_GATHER_AMOUNT,
+    RESOURCE_KEYS,
+    BUILDING_ORDER,
+    BUILDING_DEFS,
+    TECH_ORDER,
+    TECH_DEFS,
+    getUnifiedStorageCap,
+    createRng,
+    normalizeSeed,
+    generateRandomSeed,
+    rollMultiplier,
+    generatePlanet,
+    createNewGame,
+    getStorageCaps,
+    getDerivedRates,
+    getBuildingCost,
+    getBuildingDuration,
+    canAfford,
+    isBuildingUnlocked,
+    canUpgradeBuilding,
+    startBuildingUpgrade,
+    isTechPrereqMet,
+    canResearchTech,
+    startTechResearch,
+    manualGather,
+    tick,
+    simulateOfflineProgress,
+    validateLoadedState
+  };
+
+  if (typeof window !== 'undefined') {
+    window.AstralEngine = AstralEngine;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = AstralEngine;
+  }
+})();

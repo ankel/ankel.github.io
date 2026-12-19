@@ -1,0 +1,42 @@
+name: Build and deploy Astral Empire app.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/astral-empire/**'
+      - '.github/workflows/**astral-empire**'
+  workflow_dispatch:  # Allow manual trigger
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/astral-empire
+    concurrency:
+      group: deploy-pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test engine.test.js
+
+      - name: Deploy
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./apps/astral-empire
+          destination_dir: apps/astral-empire
+          exclude_assets: '.github,**/*.test.js,**/tests/**,doc,doc/**,README.md,serve.sh'
+          commit_message: "deploy astral-empire from: ${{ github.event.head_commit.message }}"
