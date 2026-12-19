@@ -69,38 +69,44 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
   });
 });
 
-describe('AstralEngine — Cubic Cost, Quadratic Time & Unified Storage', () => {
-  it('applies identical unified storage cap scaling as 200 * (1 + 2 * L^3)', () => {
-    assert.equal(BASE_STORAGE_CAP, 200);
-    assert.equal(getUnifiedStorageCap(0), 200);
-    assert.equal(getUnifiedStorageCap(1), 600);
-    assert.equal(getUnifiedStorageCap(2), 3400);
-    assert.equal(getUnifiedStorageCap(3), 11000);
+describe('AstralEngine — Cubic Cost, Cubic Time & Unified Storage', () => {
+  it('applies identical unified storage cap scaling as 3400 * (1 + 2 * L^3)', () => {
+    assert.equal(BASE_STORAGE_CAP, 3400);
+    assert.equal(getUnifiedStorageCap(0), 3400);
+    assert.equal(getUnifiedStorageCap(1), 10200);
+    assert.equal(getUnifiedStorageCap(2), 57800);
+    assert.equal(getUnifiedStorageCap(3), 187000);
 
     const state = createNewGame('AE-CAP-1', 1000);
     state.buildings.storage_depot = 2;
     const caps = getStorageCaps(state);
-    assert.deepEqual(caps, { ferrite: 3400, silicates: 3400, volatiles: 3400 });
+    assert.deepEqual(caps, { ferrite: 57800, silicates: 57800, volatiles: 57800 });
   });
 
-  it('scales building costs cubically (n^3) and durations quadratically (n^2)', () => {
+  it('scales building costs cubically (n^3) and durations cubically (n^3)', () => {
     const state = createNewGame('AE-CURVE-1', 1000);
-    // Solar Array: cost 4 * n^3, time 2 * n^2
-    assert.equal(getBuildingCost(state, 'solar').ferrite, 4);
-    assert.equal(getBuildingDuration(state, 'solar'), 2);
+    // Solar Array: cost 68 * n^3, time 60 * n^3
+    assert.equal(getBuildingCost(state, 'solar').ferrite, 68);
+    assert.equal(getBuildingDuration(state, 'solar'), 60);
     state.buildings.solar = 1; // n = 2
-    assert.equal(getBuildingCost(state, 'solar').ferrite, 32);
-    assert.equal(getBuildingDuration(state, 'solar'), 8);
+    assert.equal(getBuildingCost(state, 'solar').ferrite, 544);
+    assert.equal(getBuildingDuration(state, 'solar'), 480);
     state.buildings.solar = 2; // n = 3
-    assert.equal(getBuildingCost(state, 'solar').ferrite, 108);
-    assert.equal(getBuildingDuration(state, 'solar'), 18);
+    assert.equal(getBuildingCost(state, 'solar').ferrite, 1836);
+    assert.equal(getBuildingDuration(state, 'solar'), 1620);
 
-    // Ferrite Miner: cost 6 * n^3, time 3 * n^2
-    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 6);
-    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 3);
+    // Storage Depot & Ferrite Miner: time 90 * n^3
+    assert.equal(getBuildingDuration(state, 'storage_depot'), 90);
+    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 102);
+    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 90);
     state.buildings.ferrite_miner = 2; // n = 3
-    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 162);
-    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 27);
+    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 2754);
+    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 2430);
+
+    // Silicate Extractor: 120 * n^3, Volatile Harvester: 150 * n^3, Beacon: 120s
+    assert.equal(getBuildingDuration(state, 'silicate_extractor'), 120);
+    assert.equal(getBuildingDuration(state, 'volatile_harvester'), 150);
+    assert.equal(getBuildingDuration(state, 'orbital_beacon'), 120);
   });
 });
 
@@ -116,7 +122,8 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
     assert.equal(rates.powerDemand, 8);
     assert.equal(rates.gridEfficiency, 1);
     assert.equal(rates.isBrownout, false);
-    assert.equal(rates.rates.ferrite, 5.0);
+    assert.equal(rates.ratesPerTick.ferrite, 5.0);
+    assert.equal(rates.rates.ferrite, 1.0);
   });
 
   it('throttles production proportionally during brownout', () => {
@@ -128,7 +135,8 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
     const rates = getDerivedRates(state);
     assert.equal(rates.isBrownout, true);
     assert.equal(rates.gridEfficiency, 0.25);
-    assert.equal(rates.rates.ferrite, 2.5 * 3 * 0.25);
+    assert.equal(rates.ratesPerTick.ferrite, 2.5 * 3 * 0.25);
+    assert.equal(rates.rates.ferrite, (2.5 * 3 * 0.25) / 5);
   });
 });
 
@@ -136,33 +144,34 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
   it('allows parallel builds, keeps previous rate until completion, and blocks duplicate active builds', () => {
     const state = createNewGame('AE-PARALLEL', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
-    state.resources.ferrite = 20; // solar Lv1=4 (2s), ferrite_miner Lv1=6 (3s)
+    state.resources.ferrite = 340; // solar Lv1=68 (60s), ferrite_miner Lv1=102 (90s)
 
     assert.equal(startBuildingUpgrade(state, 'solar', 1000), true);
-    assert.equal(state.resources.ferrite, 16);
+    assert.equal(state.resources.ferrite, 272);
     assert.equal(canUpgradeBuilding(state, 'solar'), false); // already building
     assert.equal(startBuildingUpgrade(state, 'ferrite_miner', 1000), true);
-    assert.equal(state.resources.ferrite, 10);
+    assert.equal(state.resources.ferrite, 170);
 
     // Still at Lv 0 during construction
     assert.equal(state.buildings.solar, 0);
     assert.equal(state.buildings.ferrite_miner, 0);
-    assert.equal(getDerivedRates(state).rates.ferrite, 0.5); // lander trickle only
+    assert.equal(getDerivedRates(state).ratesPerTick.ferrite, 1.0); // lander trickle only
 
-    // Advance 2s -> Solar finishes, Ferrite Miner still 2/3s
-    const r1 = tick(state, 2, 3000);
+    // Advance 60s -> Solar finishes, Ferrite Miner still 60/90s
+    const r1 = tick(state, 60, 61000);
     assert.equal(r1.completedBuildings.length, 1);
     assert.equal(r1.completedBuildings[0].id, 'solar');
     assert.equal(state.buildings.solar, 1);
     assert.equal(state.buildings.ferrite_miner, 0);
-    assert.equal(state.activeBuilds.buildings.ferrite_miner.progress, 2);
+    assert.equal(state.activeBuilds.buildings.ferrite_miner.progress, 60);
 
-    // Advance 1s -> Ferrite Miner finishes and production jumps to 2.5/s
-    const r2 = tick(state, 1, 4000);
+    // Advance 30s -> Ferrite Miner finishes and production jumps to 2.5/5s (0.5/s)
+    const r2 = tick(state, 30, 91000);
     assert.equal(r2.completedBuildings.length, 1);
     assert.equal(r2.completedBuildings[0].id, 'ferrite_miner');
     assert.equal(state.buildings.ferrite_miner, 1);
-    assert.equal(getDerivedRates(state).rates.ferrite, 2.5);
+    assert.equal(getDerivedRates(state).ratesPerTick.ferrite, 2.5);
+    assert.equal(getDerivedRates(state).rates.ferrite, 0.5);
   });
 
   it('requires sub-stepped completion time for tech research and downstream unlocks', () => {
@@ -170,7 +179,7 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
     state.buildings.solar = 1;
     state.buildings.ferrite_miner = 3;
-    state.resources.ferrite = 200;
+    state.resources.ferrite = 3000;
 
     assert.equal(canResearchTech(state, 'silicates_and_storage'), true);
     assert.equal(startTechResearch(state, 'silicates_and_storage', 1000), true);
@@ -193,13 +202,13 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
     const state = createNewGame('AE-SUBSTEP', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
     state.buildings.solar = 1;
-    state.resources.ferrite = 6;
-    startBuildingUpgrade(state, 'ferrite_miner', 1000); // takes 3s
+    state.resources.ferrite = 102;
+    startBuildingUpgrade(state, 'ferrite_miner', 1000); // takes 90s
 
-    // Tick 10s at once: 3s at 0.5/s (1.5 Fe) + 7s at 2.5/s (17.5 Fe) = 19.0 Fe
-    const res = tick(state, 10, 11000);
+    // Tick 100s at once: 90s at 0.2/s (18.0 Fe) + 10s at 0.5/s (5.0 Fe) = 23.0 Fe
+    const res = tick(state, 100, 101000);
     assert.equal(state.buildings.ferrite_miner, 1);
-    assert.ok(Math.abs(res.gained.ferrite - 19.0) < 1e-6, `Expected 19.0, got ${res.gained.ferrite}`);
+    assert.ok(Math.abs(res.gained.ferrite - 23.0) < 1e-6, `Expected 23.0, got ${res.gained.ferrite}`);
   });
 });
 
@@ -215,7 +224,7 @@ describe('AstralEngine — Offline Catch-Up, Save Validation & Unlock All', () =
     const report = simulateOfflineProgress(state, later);
     assert.equal(report.capped, true);
     assert.equal(report.elapsedSec, MAX_OFFLINE_SECONDS);
-    assert.equal(state.resources.ferrite, 200);
+    assert.equal(state.resources.ferrite, 3400);
   });
 
   it('round-trips valid saved state including active parallel timers', () => {
@@ -226,7 +235,7 @@ describe('AstralEngine — Offline Catch-Up, Save Validation & Unlock All', () =
     const restored = validateLoadedState(JSON.parse(JSON.stringify(state)), 6100);
     assert.ok(restored);
     assert.equal(restored.activeBuilds.buildings.solar.progress, 1);
-    assert.equal(restored.activeBuilds.buildings.solar.duration, 2);
+    assert.equal(restored.activeBuilds.buildings.solar.duration, 60);
     assert.equal(validateLoadedState({ version: 999 }), null);
     assert.equal(validateLoadedState(null), null);
   });
@@ -250,7 +259,7 @@ describe('AstralEngine — Offline Catch-Up, Save Validation & Unlock All', () =
 });
 
 describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
-  it('can reach Orbital Survey Beacon victory from 20 Ferrite at minimum 90% rolls', () => {
+  it('can reach Orbital Survey Beacon victory from 340 Ferrite at minimum 90% rolls', () => {
     let now = 1000;
     const state = createNewGame('AE-WORST-CASE', now);
     state.planet.multipliers = { power: 0.9, ferrite: 0.9, silicates: 0.9, volatiles: 0.9 };
@@ -258,8 +267,8 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
     function waitForBuild(buildingId) {
       let guard = 0;
       while (state.activeBuilds.buildings[buildingId]) {
-        now += 1000;
-        tick(state, 1, now);
+        now += 15000;
+        tick(state, 15, now);
         guard++;
         assert.ok(guard < 5000, `Build ${buildingId} stuck`);
       }
@@ -278,8 +287,8 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
     function waitForCost(cost) {
       let guard = 0;
       while (Object.entries(cost).some(([k, v]) => state.resources[k] < v)) {
-        now += 2000;
-        tick(state, 2, now);
+        now += 30000;
+        tick(state, 30, now);
         guard++;
         assert.ok(guard < 10000, `Stuck waiting for ${JSON.stringify(cost)} with ${JSON.stringify(state.resources)}`);
       }
@@ -376,7 +385,7 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     for (const badDt of [0, -5, NaN, Infinity, -Infinity]) {
       const res = tick(state, badDt, 2000);
       assert.deepEqual(res.gained, { ferrite: 0, silicates: 0, volatiles: 0 });
-      assert.equal(state.resources.ferrite, 20);
+      assert.equal(state.resources.ferrite, 340);
       assert.ok(Number.isFinite(state.stats.totalFerrite));
     }
   });

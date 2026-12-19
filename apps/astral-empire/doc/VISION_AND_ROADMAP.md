@@ -18,7 +18,7 @@ Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing 
 - Deterministic seeded starter planet with balanced `[90%, 150%]` yields across Power, Ferrite, Silicates, and Volatiles.
 - Universal MW power grid with brownout throttling.
 - Single building level/tier progression (`Lv 0, Lv 1, Lv 2...`) with linear Tech Tree unlocks:
-  - Start: **Solar Array**, **Ferrite Miner**, `20 Ferrite` starting stockpile, and `+0.5 Ferrite/s` emergency lander trickle while `ferrite_miner === 0`.
+  - Start: **Solar Array**, **Ferrite Miner**, `340 Ferrite` starting stockpile, and `+1.0 Ferrite / 5s` emergency lander trickle while `ferrite_miner === 0`.
   - `Ferrite Miner Lv 3` → unlocks first research node on the **Technology Tree** tab → **Silicate Extraction & Depot Logistics** (`Silicate Extractor`, `Storage Depot`).
   - `Silicate Extractor Lv 3` → **Cryo-Volatile Harvesting** (`Volatile Harvester`).
   - `Volatile Harvester Lv 3` → **Orbital Survey Telemetry** (`Orbital Survey Beacon`).

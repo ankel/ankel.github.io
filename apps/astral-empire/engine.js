@@ -9,8 +9,9 @@
   const SAVE_KEY = 'astral_empire_save_v1';
   const MAX_OFFLINE_SECONDS = 86400; // 24 hours
   const BASE_POWER_SUPPLY = 3.0; // Colony Lander baseline MW
-  const BASE_FERRITE_TRICKLE = 0.5; // Emergency trickle only while ferrite_miner === 0
-  const BASE_STORAGE_CAP = 200; // Unified cap across all resources at Storage Depot Lv 0
+  const TICK_INTERVAL_SECONDS = 5; // Resource rates are defined per 5-second tick
+  const BASE_FERRITE_TRICKLE = 1.0; // Emergency trickle per 5s tick only while ferrite_miner === 0
+  const BASE_STORAGE_CAP = 3400; // Unified cap across all resources at Storage Depot Lv 0 (17x base)
   const MANUAL_GATHER_AMOUNT = 5; // Retained for engine compatibility
 
   const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -51,11 +52,11 @@
       powerDrawPerLevel: 0,
       getCost(level) {
         const n = level + 1;
-        return { ferrite: 4 * Math.pow(n, 3) };
+        return { ferrite: 68 * Math.pow(n, 3) };
       },
       getDuration(level) {
         const n = level + 1;
-        return 2 * Math.pow(n, 2);
+        return 60 * Math.pow(n, 3);
       }
     },
     storage_depot: {
@@ -70,13 +71,13 @@
       getCost(level) {
         const n = level + 1;
         return {
-          ferrite: 12 * Math.pow(n, 3),
-          silicates: 6 * Math.pow(n, 3)
+          ferrite: 204 * Math.pow(n, 3),
+          silicates: 102 * Math.pow(n, 3)
         };
       },
       getDuration(level) {
         const n = level + 1;
-        return 3 * Math.pow(n, 2);
+        return 90 * Math.pow(n, 3);
       }
     },
     ferrite_miner: {
@@ -90,11 +91,11 @@
       powerDrawPerLevel: 4,
       getCost(level) {
         const n = level + 1;
-        return { ferrite: 6 * Math.pow(n, 3) };
+        return { ferrite: 102 * Math.pow(n, 3) };
       },
       getDuration(level) {
         const n = level + 1;
-        return 3 * Math.pow(n, 2);
+        return 90 * Math.pow(n, 3);
       }
     },
     silicate_extractor: {
@@ -108,15 +109,15 @@
       powerDrawPerLevel: 6,
       getCost(level) {
         const n = level + 1;
-        if (n === 1) return { ferrite: 24 };
+        if (n === 1) return { ferrite: 408 };
         return {
-          ferrite: 10 * Math.pow(n, 3),
-          silicates: 5 * Math.pow(n, 3)
+          ferrite: 170 * Math.pow(n, 3),
+          silicates: 85 * Math.pow(n, 3)
         };
       },
       getDuration(level) {
         const n = level + 1;
-        return 4 * Math.pow(n, 2);
+        return 120 * Math.pow(n, 3);
       }
     },
     volatile_harvester: {
@@ -130,16 +131,16 @@
       powerDrawPerLevel: 8,
       getCost(level) {
         const n = level + 1;
-        if (n === 1) return { ferrite: 40, silicates: 25 };
+        if (n === 1) return { ferrite: 680, silicates: 425 };
         return {
-          ferrite: 14 * Math.pow(n, 3),
-          silicates: 9 * Math.pow(n, 3),
-          volatiles: 4 * Math.pow(n, 3)
+          ferrite: 238 * Math.pow(n, 3),
+          silicates: 153 * Math.pow(n, 3),
+          volatiles: 68 * Math.pow(n, 3)
         };
       },
       getDuration(level) {
         const n = level + 1;
-        return 5 * Math.pow(n, 2);
+        return 150 * Math.pow(n, 3);
       }
     },
     orbital_beacon: {
@@ -154,14 +155,14 @@
       getCost(level) {
         if (level >= 1) return {};
         return {
-          ferrite: 1000,
-          silicates: 750,
-          volatiles: 450
+          ferrite: 17000,
+          silicates: 12750,
+          volatiles: 7650
         };
       },
       getDuration(level) {
         if (level >= 1) return 0;
-        return 45;
+        return 120;
       }
     }
   };
@@ -176,7 +177,7 @@
       unlocks: ['Silicate Extractor', 'Storage Depot'],
       requiresBuilding: { id: 'ferrite_miner', level: 3 },
       requiresTech: null,
-      cost: { ferrite: 120 },
+      cost: { ferrite: 2040 },
       duration: 10
     },
     volatiles: {
@@ -186,7 +187,7 @@
       unlocks: ['Volatile Harvester'],
       requiresBuilding: { id: 'silicate_extractor', level: 3 },
       requiresTech: 'silicates_and_storage',
-      cost: { ferrite: 300, silicates: 180 },
+      cost: { ferrite: 5100, silicates: 3060 },
       duration: 20
     },
     orbital_beacon: {
@@ -196,7 +197,7 @@
       unlocks: ['Orbital Survey Beacon'],
       requiresBuilding: { id: 'volatile_harvester', level: 3 },
       requiresTech: 'volatiles',
-      cost: { ferrite: 550, silicates: 400, volatiles: 250 },
+      cost: { ferrite: 9350, silicates: 6800, volatiles: 4250 },
       duration: 30
     }
   };
@@ -310,7 +311,7 @@
       seed,
       planet: generatePlanet(seed, { isStarter: true, tier: 1 }),
       resources: {
-        ferrite: 20,
+        ferrite: 340,
         silicates: 0,
         volatiles: 0
       },
@@ -335,7 +336,7 @@
       milestoneWon: false,
       milestoneWonAt: null,
       stats: {
-        totalFerrite: 20,
+        totalFerrite: 340,
         totalSilicates: 0,
         totalVolatiles: 0,
         manualClicks: 0,
@@ -384,18 +385,24 @@
     const gridEfficiency = powerDemand <= 0 ? 1 : Math.min(1, powerSupply / powerDemand);
     const isBrownout = powerDemand > powerSupply + 1e-9;
 
-    const ferriteTrickle = b.ferrite_miner === 0 ? BASE_FERRITE_TRICKLE : 0;
+    const ferriteTricklePerTick = b.ferrite_miner === 0 ? BASE_FERRITE_TRICKLE : 0;
 
-    const rates = {
-      ferrite: ferriteTrickle + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
+    const ratesPerTick = {
+      ferrite: ferriteTricklePerTick + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
       silicates: b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency,
       volatiles: b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency
     };
 
+    const rates = {
+      ferrite: ratesPerTick.ferrite / TICK_INTERVAL_SECONDS,
+      silicates: ratesPerTick.silicates / TICK_INTERVAL_SECONDS,
+      volatiles: ratesPerTick.volatiles / TICK_INTERVAL_SECONDS
+    };
+
     const baseRates = {
-      ferrite: ferriteTrickle + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite,
-      silicates: b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates,
-      volatiles: b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles
+      ferrite: (ferriteTricklePerTick + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite) / TICK_INTERVAL_SECONDS,
+      silicates: (b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates) / TICK_INTERVAL_SECONDS,
+      volatiles: (b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles) / TICK_INTERVAL_SECONDS
     };
 
     return {
@@ -409,6 +416,7 @@
       gridEfficiency,
       isBrownout,
       rates,
+      ratesPerTick,
       baseRates
     };
   }
@@ -773,6 +781,7 @@
     SAVE_KEY,
     MAX_OFFLINE_SECONDS,
     BASE_POWER_SUPPLY,
+    TICK_INTERVAL_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
     MANUAL_GATHER_AMOUNT,

@@ -110,8 +110,8 @@
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const rem = s % 60;
-    if (h > 0) return `${h}h ${m}m`;
-    if (m > 0) return `${m}m ${rem}s`;
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
     return `${rem}s`;
   }
 
@@ -341,17 +341,17 @@
 
     dom.resFerrite.textContent = fmt(state.resources.ferrite);
     dom.capFerrite.textContent = fmt(derived.caps.ferrite);
-    dom.rateFerrite.textContent = `+${fmtRate(derived.rates.ferrite)}/s`;
+    dom.rateFerrite.textContent = `+${fmtRate(derived.ratesPerTick.ferrite)}/5s`;
 
     dom.silicatesItem.hidden = !(state.tech.silicates_and_storage || isUnlockAll);
     dom.resSilicates.textContent = fmt(state.resources.silicates);
     dom.capSilicates.textContent = fmt(derived.caps.silicates);
-    dom.rateSilicates.textContent = `+${fmtRate(derived.rates.silicates)}/s`;
+    dom.rateSilicates.textContent = `+${fmtRate(derived.ratesPerTick.silicates)}/5s`;
 
     dom.volatilesItem.hidden = !(state.tech.volatiles || isUnlockAll);
     dom.resVolatiles.textContent = fmt(state.resources.volatiles);
     dom.capVolatiles.textContent = fmt(derived.caps.volatiles);
-    dom.rateVolatiles.textContent = `+${fmtRate(derived.rates.volatiles)}/s`;
+    dom.rateVolatiles.textContent = `+${fmtRate(derived.ratesPerTick.volatiles)}/5s`;
   }
 
   function updateBuildings(derived) {
@@ -391,7 +391,7 @@
         const resKey = def.outputResource;
         const perLv = def.baseOutput * state.planet.multipliers[resKey] * derived.gridEfficiency;
         refs.primaryLabel.textContent = 'Output:';
-        refs.primaryValue.textContent = `${fmtRate(level * perLv)}/s (+${fmtRate(perLv)}/Lv)`;
+        refs.primaryValue.textContent = `${fmtRate(level * perLv)}/5s (+${fmtRate(perLv)}/Lv)`;
       }
 
       if (def.powerDrawPerLevel > 0) {
@@ -407,7 +407,7 @@
         refs.costList.hidden = true;
         refs.actionBtn.hidden = true;
         refs.progress.wrap.hidden = false;
-        const label = `Lv ${activeJob.targetLevel} • ${Math.floor(activeJob.progress)}/${activeJob.duration}s`;
+        const label = `Lv ${activeJob.targetLevel} • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`;
         updateProgressBar(refs.progress, label, activeJob.progress, activeJob.duration);
       } else if (isMax) {
         refs.costList.hidden = true;
@@ -424,8 +424,8 @@
         renderCostChips(refs.costList, cost);
         refs.actionBtn.disabled = !Engine.canAfford(state, cost);
         refs.actionBtn.textContent = level === 0
-          ? `Build ${def.name} (${duration}s)`
-          : `Upgrade to Lv ${level + 1} (${duration}s)`;
+          ? `Build ${def.name} (${fmtDuration(duration)})`
+          : `Upgrade to Lv ${level + 1} (${fmtDuration(duration)})`;
       }
     }
   }
@@ -492,7 +492,7 @@
         btn.type = 'button';
         btn.className = 'btn btn-primary interactive-scale';
         btn.disabled = !affordable;
-        btn.textContent = `Research (${def.duration}s)`;
+        btn.textContent = `Research (${fmtDuration(def.duration)})`;
         btn.addEventListener('click', () => {
           if (Engine.startTechResearch(state, techId, Date.now(), isUnlockAll)) {
             renderTechPanel();
@@ -508,7 +508,7 @@
           progress.wrap.hidden = false;
           updateProgressBar(
             progress,
-            `Researching • ${Math.floor(activeJob.progress)}/${activeJob.duration}s`,
+            `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`,
             activeJob.progress,
             activeJob.duration
           );
@@ -592,7 +592,7 @@
         progressWrap.hidden = false;
         updateProgressBar(
           { wrap: progressWrap, fill: progressFill, label: progressLabel },
-          `Researching • ${Math.floor(activeJob.progress)}/${activeJob.duration}s`,
+          `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`,
           activeJob.progress,
           activeJob.duration
         );
@@ -860,6 +860,7 @@
     }
 
     lastFrameAt = Date.now();
+    const intervalMs = Math.max(100, Math.round((Engine.TICK_INTERVAL_SECONDS * 1000) / tickRate));
     setInterval(() => {
       const now = Date.now();
       const dtReal = Math.max(0, Math.min(Engine.MAX_OFFLINE_SECONDS, (now - lastFrameAt) / 1000));
@@ -878,7 +879,7 @@
       } else if (now - lastSaveAt >= 2000) {
         saveState();
       }
-    }, 100);
+    }, intervalMs);
   }
 
   init();
