@@ -58,6 +58,10 @@ When creating a new app:
 3. Workflow: `.github/workflows/deploy-site-<app-name>.yaml` with concurrency group `deploy-pages`.
 4. Catalog: Add link and description to `blog/content/page/apps/index.md`.
 
+### 6. Git Workflow (Commits vs. Pushes)
+- **Commits allowed at green milestones**: You are free to create local git commits when reaching a meaningful milestone, as long as all relevant unit tests and checks are green.
+- **No pushing without explicit approval**: Never run `git push` (or publish branches/tags to a remote) until the user explicitly approves pushing.
+
 ---
 
 ## 🎨 Color Palettes & Theming
