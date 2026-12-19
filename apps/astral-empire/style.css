@@ -863,6 +863,19 @@ dialog::backdrop {
 }
 
 /* Responsive */
+@media (max-width: 960px) {
+  .storage-line {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    overflow-x: visible;
+  }
+  .storage-item + .storage-item {
+    padding-left: 0;
+    border-left: none;
+  }
+}
+
 @media (max-width: 720px) {
   .app-shell {
     padding: 12px 10px 28px;
@@ -870,6 +883,55 @@ dialog::backdrop {
   .command-card {
     padding: 16px 14px 20px;
     border-radius: 18px;
+  }
+  .meta-dot {
+    display: none;
+  }
+  .planet-meta {
+    gap: 6px 10px;
+  }
+  .seed-copy-btn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .btn {
+    min-height: 44px;
+  }
+  .build-progress {
+    height: 44px;
+  }
+  [role="tab"] {
+    min-height: 44px;
+  }
+  .storage-line {
+    padding: 10px 12px;
+    gap: 10px 12px;
+  }
+  .storage-item {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas:
+      "dot label meta"
+      "val val val";
+    align-items: center;
+    gap: 2px 6px;
+    min-width: 0;
+  }
+  .storage-dot {
+    grid-area: dot;
+  }
+  .storage-label {
+    grid-area: label;
+  }
+  .storage-rate,
+  .storage-badge {
+    grid-area: meta;
+    justify-self: end;
+  }
+  .storage-val {
+    grid-area: val;
+    padding-left: 14px;
+    font-size: 0.84rem;
   }
   .building-row {
     flex-direction: column;

@@ -33,14 +33,12 @@
   }
 
   function renderStarfield() {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+    const height = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -78,10 +76,16 @@
     }
   }
 
-  window.addEventListener('resize', () => {
+  function scheduleResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(renderStarfield, 150);
-  });
+    resizeTimer = setTimeout(renderStarfield, 60);
+  }
+
+  window.addEventListener('resize', scheduleResize);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(scheduleResize);
+    ro.observe(canvas);
+  }
 
   renderStarfield();
 })();
