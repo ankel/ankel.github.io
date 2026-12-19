@@ -1,0 +1,45 @@
+name: Build and deploy Oakville Marina 3D snow globe app.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/oakville-snow-globe/**'
+      - '.github/workflows/**oakville-snow-globe**'
+  workflow_dispatch:  # Allow manual trigger
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/oakville-snow-globe
+    concurrency:
+      group: deploy-pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test globe-logic.test.js
+
+      - name: Deploy
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./apps/oakville-snow-globe
+          destination_dir: apps/oakville-snow-globe
+          exclude: |
+            **/*.test.js
+            **/tests/**
+            serve.sh
+          commit_message: "deploy oakville-snow-globe from: ${{ github.event.head_commit.message }}"

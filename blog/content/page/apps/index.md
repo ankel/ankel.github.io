@@ -17,3 +17,6 @@ Here are some simple apps hosted on this site.
 * [Decision wheel](https://ankel.github.io/apps/decisions/) to help you make decisions.
 
 * [Password generator](https://ankel.github.io/apps/pw-gen/) generates cryptographically secure passwords locally in your browser.
+
+* [Oakville Marina Snow Globe](https://ankel.github.io/apps/oakville-snow-globe/) is an interactive 3D Christmas snow globe of Oakville Harbour on frozen Lake Ontario with falling snow and festive waterfront lights.
+

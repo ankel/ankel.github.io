@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="domeGrad" cx="40%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35"/>
+      <stop offset="55%" stop-color="#0f2947"/>
+      <stop offset="100%" stop-color="#061224"/>
+    </radialGradient>
+    <linearGradient id="woodGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3b2014"/>
+      <stop offset="50%" stop-color="#6b3b24"/>
+      <stop offset="100%" stop-color="#2c160c"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="28" r="23" fill="url(#domeGrad)" stroke="#bae6fd" stroke-width="2"/>
+  <path d="M12 37 Q32 33 52 37 A21 21 0 0 1 12 37 Z" fill="#cbe6fa" opacity="0.88"/>
+  <!-- Oakville East Pier & Red-capped Lighthouse -->
+  <rect x="27" y="34" width="16" height="4" rx="1" fill="#cbd5e1"/>
+  <path d="M35 34 L36.2 21 L39.8 21 L41 34 Z" fill="#f8fafc"/>
+  <rect x="36.2" y="18" width="3.6" height="3" fill="#fde047"/>
+  <path d="M35.5 18 L38 14 L40.5 18 Z" fill="#e11d48"/>
+  <!-- Festive waterfront lights -->
+  <circle cx="20" cy="34" r="1.7" fill="#fb7185"/>
+  <circle cx="25" cy="33" r="1.7" fill="#34d399"/>
+  <circle cx="31" cy="33" r="1.7" fill="#fbbf24"/>
+  <!-- Snowflakes -->
+  <circle cx="21" cy="18" r="1.4" fill="#ffffff"/>
+  <circle cx="44" cy="23" r="1.3" fill="#ffffff"/>
+  <circle cx="28" cy="13" r="1.2" fill="#e0f2fe"/>
+  <circle cx="17" cy="27" r="1.1" fill="#ffffff"/>
+  <!-- Brass collar & walnut pedestal -->
+  <rect x="16" y="48" width="32" height="3.2" rx="1.5" fill="#e6be6c"/>
+  <path d="M15 51.2 H49 L52 58 H12 Z" fill="url(#woodGrad)"/>
+</svg>
