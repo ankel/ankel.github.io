@@ -17,7 +17,7 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | **3** | Ferrite Miner | `assets/art/ferrite_miner.jpg` | **Deep Starry Night** (volumetric cyan/amber work beams) |
 | **4** | Silicate Extractor | `assets/art/silicate_extractor.jpg` | **Bright Daytime** (sunlit quartz dust plumes) |
 | **5** | Volatile Harvester | `assets/art/volatile_harvester.jpg` | **Deep Starry Night** (cyan vapor vents, frosted crater) |
-| **6** | Space Elevator | `assets/art/space_elevator.jpg` | **Bright Daytime** (weathered brutalist tether fortress anchored in arid sandstone canyon, `1024×1024`) |
+| **6** | Space Elevator | `assets/art/space_elevator.jpg` | **Bright Daytime** (zoomed-out aerial coastal forest, ocean bay, and grounded colony base ascending through clouds into upper sky, `1024×1024`) |
 
 ## Victory Illustration
 - **Milestone 1 Complete**: `assets/art/victory_homeworld.jpg` (`4:3`, `1024×768`) — observation deck overlooking an orbital ring and the unified homeworld, paired with the Tsiolkovsky epilogue.
