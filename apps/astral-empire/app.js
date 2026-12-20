@@ -453,8 +453,8 @@
 
   function updateStorageLine(derived) {
     const pctEff = Math.round(derived.gridEfficiency * 100);
-    dom.powerSupply.textContent = derived.powerSupply.toFixed(1);
     dom.powerDemand.textContent = derived.powerDemand.toFixed(1);
+    dom.powerSupply.textContent = derived.powerSupply.toFixed(1);
     dom.powerStatus.textContent = derived.isBrownout ? `Brownout ${pctEff}%` : '100%';
     dom.powerStatus.classList.toggle('is-brownout', derived.isBrownout);
     dom.powerStatus.classList.toggle('is-stable', !derived.isBrownout);
@@ -517,12 +517,17 @@
       }
 
       if (def.powerDrawPerLevel > 0) {
+        const wouldExceedPower = Engine.wouldUpgradeExceedPower(state, id, derived);
         refs.powerWrap.hidden = false;
+        refs.powerWrap.classList.toggle('is-power-warning', wouldExceedPower);
+        refs.powerWrap.title = wouldExceedPower ? 'Upgrading would push power consumption above grid capacity' : '';
         refs.powerValue.textContent = def.maxLevel === 1
           ? `${def.powerDrawPerLevel} MW`
           : `${level * def.powerDrawPerLevel} MW (+${def.powerDrawPerLevel}/Lv)`;
       } else {
         refs.powerWrap.hidden = true;
+        refs.powerWrap.classList.remove('is-power-warning');
+        refs.powerWrap.title = '';
       }
 
       if (activeJob) {

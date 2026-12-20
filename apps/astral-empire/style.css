@@ -348,6 +348,9 @@ input:focus-visible,
 }
 
 .storage-line {
+  position: sticky;
+  top: 10px;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -355,8 +358,11 @@ input:focus-visible,
   overflow: hidden;
   padding: 11px 16px;
   border-radius: 14px;
-  background: rgba(15, 23, 42, 0.62);
-  border: 1px solid var(--card-glass-border);
+  background: rgba(15, 23, 42, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.48);
 }
 
 .storage-power {
@@ -643,6 +649,14 @@ input:focus-visible,
   color: #f1f5f9;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.stat-inline.is-power-warning .stat-label {
+  color: rgba(251, 191, 36, 0.85);
+}
+
+.stat-inline.is-power-warning .stat-value {
+  color: var(--warning);
 }
 
 .building-action-col {
@@ -1098,11 +1112,26 @@ dialog::backdrop {
     min-height: 44px;
   }
   .storage-line {
+    top: 8px;
+    flex-direction: column;
+    align-items: stretch;
     padding: 9px 12px;
-    gap: 10px;
+    gap: 8px;
   }
   .storage-power {
-    padding-right: 10px;
+    display: flex;
+    width: 100%;
+    padding-right: 0;
+    padding-bottom: 8px;
+    border-right: none;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  }
+  .storage-power .storage-badge {
+    margin-left: auto;
+  }
+  .storage-resources-viewport {
+    width: 100%;
+    flex: none;
   }
   .storage-item {
     gap: 5px;

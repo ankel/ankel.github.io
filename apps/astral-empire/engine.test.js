@@ -13,6 +13,7 @@ const {
   getUnifiedStorageCap,
   getStorageCaps,
   getDerivedRates,
+  wouldUpgradeExceedPower,
   getBuildingCost,
   getBuildingDuration,
   isBuildingUnlocked,
@@ -137,6 +138,32 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
     assert.equal(rates.gridEfficiency, 0.25);
     assert.equal(rates.ratesPerTick.ferrite, 2.5 * 3 * 0.25);
     assert.equal(rates.rates.ferrite, (2.5 * 3 * 0.25) / 5);
+  });
+
+  it('detects when upgrading a building would exceed current power capacity', () => {
+    const state = createNewGame('AE-POWER-WARN', 1000);
+    state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
+
+    // 0 MW buildings never warn
+    assert.equal(wouldUpgradeExceedPower(state, 'solar'), false);
+    assert.equal(wouldUpgradeExceedPower(state, 'storage_depot'), false);
+
+    // Starter grid: 0 / 3.0 MW
+    assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), true);
+    assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), true);
+
+    // Exact capacity boundary: 1 solar at 1.25x -> 3 + 15 = 18 MW; 3 ferrite miners -> 12 MW
+    state.planet.multipliers.power = 1.25;
+    state.buildings.solar = 1;
+    state.buildings.ferrite_miner = 3;
+    assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), false); // 12 + 4 = 16 <= 18
+    assert.equal(wouldUpgradeExceedPower(state, 'silicate_extractor'), false); // 12 + 6 = 18 <= 18
+    assert.equal(wouldUpgradeExceedPower(state, 'volatile_harvester'), true); // 12 + 8 = 20 > 18
+    assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), true); // 12 + 20 = 32 > 18
+
+    // Maxed single-level building never warns
+    state.buildings.space_elevator = 1;
+    assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), false);
   });
 });
 

@@ -421,6 +421,14 @@
     };
   }
 
+  function wouldUpgradeExceedPower(state, buildingId, derived = getDerivedRates(state)) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def || def.powerDrawPerLevel <= 0) return false;
+    const level = state.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return false;
+    return derived.powerDemand + def.powerDrawPerLevel > derived.powerSupply + 1e-9;
+  }
+
   function getBuildingCost(state, buildingId) {
     const def = BUILDING_DEFS[buildingId];
     if (!def) return null;
@@ -809,6 +817,7 @@
     createNewGame,
     getStorageCaps,
     getDerivedRates,
+    wouldUpgradeExceedPower,
     getBuildingCost,
     getBuildingDuration,
     canAfford,
