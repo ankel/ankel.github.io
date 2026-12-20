@@ -4,6 +4,7 @@ These guidelines apply across the entire repository (`apps/`, `blog/`, and `.git
 
 ## Git Commit & Push Policy
 - **Commits allowed at green milestones**: You may create local git commits when reaching a meaningful milestone, provided all relevant unit tests and checks pass (green).
+- **Rebase or fast-forward before merging**: When syncing a branch or integrating upstream changes (e.g., `main`), try fast-forward (`git merge --ff-only` / `git pull --ff-only`) or rebase (`git rebase`) first to keep history linear before falling back to a merge commit.
 - **No pushing without explicit approval**: Never run `git push` (or otherwise publish branches/tags to a remote) until the user explicitly approves pushing.
 
 ## Subdirectory Guidelines

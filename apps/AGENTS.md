@@ -60,6 +60,7 @@ When creating a new app:
 
 ### 6. Git Workflow (Commits vs. Pushes)
 - **Commits allowed at green milestones**: You are free to create local git commits when reaching a meaningful milestone, as long as all relevant unit tests and checks are green.
+- **Rebase or fast-forward before merging**: When syncing a branch or integrating upstream changes (e.g., `main`), try fast-forward (`git merge --ff-only` / `git pull --ff-only`) or rebase (`git rebase`) first to keep history linear before falling back to a merge commit.
 - **No pushing without explicit approval**: Never run `git push` (or publish branches/tags to a remote) until the user explicitly approves pushing.
 
 ---
