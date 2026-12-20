@@ -76,9 +76,9 @@
     statsSummary: document.getElementById('statsSummary'),
     commitSha: document.getElementById('commitSha'),
     toast: document.getElementById('toast'),
-    artHoverPreview: document.getElementById('artHoverPreview'),
-    artHoverImg: document.getElementById('artHoverImg'),
-    artHoverCaption: document.getElementById('artHoverCaption'),
+    artPreviewDialog: document.getElementById('artPreviewDialog'),
+    artPreviewImg: document.getElementById('artPreviewImg'),
+    artPreviewCaption: document.getElementById('artPreviewCaption'),
 
     resetDialog: document.getElementById('resetDialog'),
     cancelResetBtn: document.getElementById('cancelResetBtn'),
@@ -102,56 +102,18 @@
   let buildingEls = {};
 
   const SAVE_EVERY_TICKS = 20;
-  const ART_HOVER_DELAY_MS = 3000;
-  let artHoverTimerId = null;
   let lastMarqueeSig = '';
   let lastMarqueeDuration = 0;
   const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 
-  function isAbove1080pHoverCapable() {
-    if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-      return false;
+  function openArtPreview(src, caption) {
+    if (!dom.artPreviewDialog) return;
+    dom.artPreviewImg.src = src;
+    dom.artPreviewImg.alt = `${caption} full-size concept illustration`;
+    dom.artPreviewCaption.textContent = caption;
+    if (!dom.artPreviewDialog.open) {
+      dom.artPreviewDialog.showModal();
     }
-    if (window.innerWidth < 1024) return false;
-    const dpr = window.devicePixelRatio || 1;
-    const physAbove1080p = (window.screen.width * dpr > 1920) && (window.screen.height * dpr > 1080);
-    const cssAbove1080p = (window.innerWidth > 1920) && (window.innerHeight > 1080);
-    return physAbove1080p || cssAbove1080p;
-  }
-
-  function hideArtPreview() {
-    if (artHoverTimerId !== null) {
-      clearTimeout(artHoverTimerId);
-      artHoverTimerId = null;
-    }
-    if (!dom.artHoverPreview) return;
-    dom.artHoverPreview.classList.remove('is-visible');
-    dom.artHoverPreview.hidden = true;
-  }
-
-  function showArtPreview(src, caption) {
-    if (!dom.artHoverPreview || !isAbove1080pHoverCapable()) return;
-    dom.artHoverImg.src = src;
-    dom.artHoverImg.alt = caption;
-    dom.artHoverCaption.textContent = caption;
-    dom.artHoverPreview.hidden = false;
-    void dom.artHoverPreview.offsetWidth;
-    dom.artHoverPreview.classList.add('is-visible');
-  }
-
-  function scheduleArtPreview(src, caption) {
-    hideArtPreview();
-    if (!isAbove1080pHoverCapable()) return;
-    artHoverTimerId = setTimeout(() => {
-      artHoverTimerId = null;
-      showArtPreview(src, caption);
-    }, ART_HOVER_DELAY_MS);
-  }
-
-  function syncHighResHoverClass() {
-    const enabled = isAbove1080pHoverCapable();
-    document.body.classList.toggle('high-res-hover', enabled);
-    if (!enabled) hideArtPreview();
   }
 
   function fmt(num) {
@@ -271,15 +233,16 @@
       row.className = 'building-row';
       row.dataset.buildingId = id;
 
-      const thumb = document.createElement('div');
+      const thumb = document.createElement('button');
+      thumb.type = 'button';
       thumb.className = 'building-thumb';
+      thumb.setAttribute('aria-label', `View full-size ${def.name} artwork`);
       const img = document.createElement('img');
       img.src = ART_PATHS[id];
       img.alt = `${def.name} concept illustration`;
       img.loading = def.requiresTech ? 'lazy' : 'eager';
       thumb.appendChild(img);
-      thumb.addEventListener('pointerenter', () => scheduleArtPreview(ART_PATHS[id], def.name));
-      thumb.addEventListener('pointerleave', hideArtPreview);
+      thumb.addEventListener('click', () => openArtPreview(ART_PATHS[id], def.name));
 
       const info = document.createElement('div');
       info.className = 'building-info';
@@ -986,9 +949,13 @@
       reducedMotionQuery.addEventListener('change', syncStorageMarquee);
     }
 
-    window.addEventListener('resize', syncHighResHoverClass);
-    window.addEventListener('scroll', hideArtPreview, { passive: true });
-    window.addEventListener('blur', hideArtPreview);
+    if (dom.artPreviewDialog) {
+      dom.artPreviewDialog.addEventListener('click', (e) => {
+        if (e.target === dom.artPreviewDialog) {
+          dom.artPreviewDialog.close();
+        }
+      });
+    }
     window.addEventListener('beforeunload', () => saveState());
   }
 
@@ -1017,7 +984,6 @@
 
     bindTabs();
     bindEvents();
-    syncHighResHoverClass();
     renderBuildCommit();
     renderPlanetHeader();
     buildRowsOnce();

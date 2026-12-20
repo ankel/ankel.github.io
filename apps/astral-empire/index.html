@@ -122,11 +122,13 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- Full-size artwork hover preview (shown only on >1080p hover-capable displays) -->
-  <div id="artHoverPreview" class="art-hover-preview" aria-hidden="true" hidden>
-    <img id="artHoverImg" alt="">
-    <span id="artHoverCaption" class="art-hover-caption"></span>
-  </div>
+  <!-- Native <dialog> — Full-size building artwork preview -->
+  <dialog id="artPreviewDialog" class="art-preview-dialog" aria-labelledby="artPreviewCaption">
+    <div class="art-preview-content">
+      <img id="artPreviewImg" alt="">
+      <span id="artPreviewCaption" class="art-preview-caption"></span>
+    </div>
+  </dialog>
 
   <!-- Native <dialog> — Reset / New Seed -->
   <dialog id="resetDialog" class="modal-dialog" aria-labelledby="resetTitle">
