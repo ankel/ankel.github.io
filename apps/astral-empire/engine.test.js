@@ -103,10 +103,10 @@ describe('AstralEngine — Cubic Cost, Cubic Time & Unified Storage', () => {
     assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 2754);
     assert.equal(getBuildingDuration(state, 'ferrite_miner'), 2430);
 
-    // Silicate Extractor: 120 * n^3, Volatile Harvester: 150 * n^3, Beacon: 120s
+    // Silicate Extractor: 120 * n^3, Volatile Harvester: 150 * n^3, Space Elevator: 120s
     assert.equal(getBuildingDuration(state, 'silicate_extractor'), 120);
     assert.equal(getBuildingDuration(state, 'volatile_harvester'), 150);
-    assert.equal(getBuildingDuration(state, 'orbital_beacon'), 120);
+    assert.equal(getBuildingDuration(state, 'space_elevator'), 120);
   });
 });
 
@@ -248,18 +248,18 @@ describe('AstralEngine — Offline Catch-Up, Save Validation & Unlock All', () =
       'ferrite_miner',
       'silicate_extractor',
       'volatile_harvester',
-      'orbital_beacon'
+      'space_elevator'
     ]);
     assert.equal(isBuildingUnlocked(state, 'storage_depot', false), false);
     assert.equal(isBuildingUnlocked(state, 'storage_depot', true), true);
-    assert.equal(isTechPrereqMet(state, 'orbital_beacon', false), false);
-    assert.equal(isTechPrereqMet(state, 'orbital_beacon', true), true);
-    assert.equal(state.tech.orbital_beacon, false);
+    assert.equal(isTechPrereqMet(state, 'space_elevator', false), false);
+    assert.equal(isTechPrereqMet(state, 'space_elevator', true), true);
+    assert.equal(state.tech.space_elevator, false);
   });
 });
 
 describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
-  it('can reach Orbital Survey Beacon victory from 340 Ferrite at minimum 90% rolls', () => {
+  it('can reach Space Elevator victory from 340 Ferrite at minimum 90% rolls', () => {
     let now = 1000;
     const state = createNewGame('AE-WORST-CASE', now);
     state.planet.multipliers = { power: 0.9, ferrite: 0.9, silicates: 0.9, volatiles: 0.9 };
@@ -360,21 +360,21 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
       waitForBuild('volatile_harvester');
     }
 
-    // Research Orbital Survey Telemetry
-    ensureStorageFor(AstralEngine.TECH_DEFS.orbital_beacon.cost);
-    waitForCost(AstralEngine.TECH_DEFS.orbital_beacon.cost);
-    assert.equal(startTechResearch(state, 'orbital_beacon', now), true);
-    waitForTech('orbital_beacon');
+    // Research Space Elevator
+    ensureStorageFor(AstralEngine.TECH_DEFS.space_elevator.cost);
+    waitForCost(AstralEngine.TECH_DEFS.space_elevator.cost);
+    assert.equal(startTechResearch(state, 'space_elevator', now), true);
+    waitForTech('space_elevator');
 
-    // Build Orbital Survey Beacon
+    // Build Space Elevator
     ensurePowerFor(20);
-    const bc = getBuildingCost(state, 'orbital_beacon');
+    const bc = getBuildingCost(state, 'space_elevator');
     ensureStorageFor(bc);
     waitForCost(bc);
-    assert.equal(startBuildingUpgrade(state, 'orbital_beacon', now), true);
-    waitForBuild('orbital_beacon');
+    assert.equal(startBuildingUpgrade(state, 'space_elevator', now), true);
+    waitForBuild('space_elevator');
 
-    assert.equal(state.buildings.orbital_beacon, 1);
+    assert.equal(state.buildings.space_elevator, 1);
     assert.equal(state.milestoneWon, true);
   });
 });
@@ -395,25 +395,25 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
     state.buildings.solar = 2; // 3 + 24 = 27 MW
     state.buildings.ferrite_miner = 1; // 4 MW
-    state.activeBuilds.buildings.orbital_beacon = { progress: 44, duration: 45, targetLevel: 1 }; // finishes at t+1s -> 24 MW <= 27 MW (100%!)
+    state.activeBuilds.buildings.space_elevator = { progress: 44, duration: 45, targetLevel: 1 }; // finishes at t+1s -> 24 MW <= 27 MW (100%!)
     state.activeBuilds.buildings.volatile_harvester = { progress: 2, duration: 5, targetLevel: 1 }; // finishes at t+3s -> 32 MW > 27 MW (brownout)
 
     const res = tick(state, 5, 6000);
-    assert.equal(state.buildings.orbital_beacon, 1);
+    assert.equal(state.buildings.space_elevator, 1);
     assert.equal(state.buildings.volatile_harvester, 1);
     assert.equal(getDerivedRates(state).isBrownout, true);
     assert.equal(state.milestoneWon, true);
     assert.equal(res.completedBuildings.length, 2);
   });
 
-  it('does not trigger victory when orbital_beacon completes under brownout', () => {
-    const state = createNewGame('AE-BEACON-BROWNOUT', 1000);
+  it('does not trigger victory when space_elevator completes under brownout', () => {
+    const state = createNewGame('AE-ELEVATOR-BROWNOUT', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
-    state.buildings.solar = 1; // 15 MW < 20 MW beacon
-    state.activeBuilds.buildings.orbital_beacon = { progress: 44, duration: 45, targetLevel: 1 };
+    state.buildings.solar = 1; // 15 MW < 20 MW space elevator
+    state.activeBuilds.buildings.space_elevator = { progress: 44, duration: 45, targetLevel: 1 };
 
     tick(state, 2, 3000);
-    assert.equal(state.buildings.orbital_beacon, 1);
+    assert.equal(state.buildings.space_elevator, 1);
     assert.equal(state.milestoneWon, false);
   });
 
@@ -441,8 +441,8 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     raw.planet.tier = Infinity;
     raw.planet.multipliers = { power: -5, ferrite: Infinity, silicates: NaN, volatiles: 999 };
     raw.resources = { ferrite: Infinity, silicates: -10, volatiles: NaN };
-    raw.buildings.orbital_beacon = 1;
-    raw.activeBuilds.buildings.orbital_beacon = { progress: 0, duration: 10, targetLevel: 2 };
+    raw.buildings.space_elevator = 1;
+    raw.activeBuilds.buildings.space_elevator = { progress: 0, duration: 10, targetLevel: 2 };
     raw.activeBuilds.buildings.solar = { progress: Infinity, duration: 10, targetLevel: 1.5 };
     raw.activeBuilds.buildings.ferrite_miner = { progress: 1, duration: Infinity, targetLevel: 1 };
     raw.milestoneWonAt = 'not-a-number';
@@ -455,7 +455,7 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     assert.equal(clean.planet.tier, 1);
     assert.deepEqual(clean.planet.multipliers, { power: 1, ferrite: 1, silicates: 1, volatiles: 10 });
     assert.deepEqual(clean.resources, { ferrite: 0, silicates: 0, volatiles: 0 });
-    assert.equal(clean.activeBuilds.buildings.orbital_beacon, undefined);
+    assert.equal(clean.activeBuilds.buildings.space_elevator, undefined);
     assert.equal(clean.activeBuilds.buildings.solar.targetLevel, 1);
     assert.equal(clean.activeBuilds.buildings.solar.progress, 0);
     assert.equal(clean.activeBuilds.buildings.ferrite_miner, undefined);
@@ -463,5 +463,37 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     assert.deepEqual(clean.stats, { totalFerrite: 0, totalSilicates: 0, totalVolatiles: 0, manualClicks: 2, playTimeSeconds: 0 });
     assert.equal(clean.createdAt, 5000);
     assert.equal(clean.lastTickAt, 5000);
+  });
+
+  it('migrates legacy orbital_beacon save fields to space_elevator', () => {
+    const raw = createNewGame('AE-LEGACY-SAVE', 1000);
+    delete raw.buildings.space_elevator;
+    delete raw.tech.space_elevator;
+    raw.buildings.orbital_beacon = 1;
+    raw.tech.orbital_beacon = true;
+    raw.activeBuilds.buildings.orbital_beacon = { progress: 30, duration: 120, targetLevel: 1 };
+    raw.activeBuilds.tech.orbital_beacon = { progress: 60, duration: 630 };
+
+    const migrated = validateLoadedState(raw, 2000);
+    assert.ok(migrated);
+    assert.equal(migrated.buildings.space_elevator, 1);
+    assert.equal(migrated.tech.space_elevator, true);
+    assert.equal(migrated.activeBuilds.buildings.space_elevator, undefined);
+    assert.equal(migrated.activeBuilds.tech.space_elevator, undefined);
+
+    const inProgress = createNewGame('AE-LEGACY-ACTIVE', 1000);
+    delete inProgress.buildings.space_elevator;
+    delete inProgress.tech.space_elevator;
+    inProgress.buildings.orbital_beacon = 0;
+    inProgress.tech.orbital_beacon = false;
+    inProgress.activeBuilds.buildings.orbital_beacon = { progress: 45, duration: 120, targetLevel: 1 };
+    inProgress.activeBuilds.tech.orbital_beacon = { progress: 90, duration: 630 };
+
+    const migratedActive = validateLoadedState(inProgress, 2000);
+    assert.ok(migratedActive);
+    assert.equal(migratedActive.buildings.space_elevator, 0);
+    assert.equal(migratedActive.tech.space_elevator, false);
+    assert.deepEqual(migratedActive.activeBuilds.buildings.space_elevator, { progress: 45, duration: 120, targetLevel: 1 });
+    assert.deepEqual(migratedActive.activeBuilds.tech.space_elevator, { progress: 90, duration: 630 });
   });
 });

@@ -1,7 +1,7 @@
 # Milestone 1 Specification — Single Tier-1 Planet
 
 ## Scope
-A complete, playable, persistent single-planet colony loop ending when the **Orbital Survey Beacon** is constructed and powered at **100% grid efficiency**.
+A complete, playable, persistent single-planet colony loop ending when the **Space Elevator** is constructed and powered at **100% grid efficiency**.
 
 ## Starter State
 - **Seed**: Random `AE-XXXX-XXXX` (alphanumeric excluding ambiguous `0/O/1/I`), or user-supplied custom seed on reset.
@@ -10,11 +10,11 @@ A complete, playable, persistent single-planet colony loop ending when the **Orb
 - **Unified Storage Cap** (`storage_depot = L`): `3,400 × (1 + 2 × L³)` applied identically to Ferrite, Silicates, and Volatiles (`Lv 0: 3,400`, `Lv 1: 10,200`, `Lv 2: 57,800`, `Lv 3: 187,000`).
 - **Tick Cadence**: Engine wakes once every `5s` (scaled by `?tick_rate=N`, floored at `100ms`), adding per-5s production and advancing build/research timers while UI clicks stay instant.
 - **Scaling Curves** (`n = target level = L + 1` for multi-level resource/power buildings):
-  - **Building Cost**: Cubic (`∝ n³`, `17×` base) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `orbital_beacon` is a fixed 1-level build)
-  - **Building Time**: Cubic (`∝ n³`: `60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`orbital_beacon` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
+  - **Building Cost**: Cubic (`∝ n³`, `17×` base) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `space_elevator` is a fixed 1-level build)
+  - **Building Time**: Cubic (`∝ n³`: `60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`space_elevator` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
   - **Output Rate**: Linear (`∝ n`) per 5-second tick for extractors (`+2.5 / +1.8 / +1.2` per 5s) and MW for Solar (`storage_depot` capacity scales cubically as `3,400 × (1 + 2L³)`)
-  - **Tech Research**: Fixed costs (`17×` base) and fixed linear durations (`10s` / `20s` / `30s`)
-- **Row Order on Planet Tab**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Orbital Survey Beacon` (locked rows are hidden).
+  - **Tech Research**: Fixed costs (`17×` base) and fixed linear durations (`210s` / `420s` / `630s`)
+- **Row Order on Planet Tab**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Space Elevator` (locked rows are hidden).
 - **URL Params**: `?unlock_all` (bare or any value other than `0`/`false`/`off`) unlocks all rows/resources/tech for preview without mutating saved state; `?tick_rate=N` sets `N` in-game seconds per real second (clamped to `0.1`–`1000`).
 
 ## Tier-1 Buildings
@@ -27,7 +27,7 @@ Each building tracks a single level counter `L` (`Lv 0, Lv 1, Lv 2...`), with `n
 | `ferrite_miner` | Ferrite Miner | Start | `102n³` Fe | `90n³s` | `+2.5 × m_ferrite` Ferrite/5s | `4 MW` |
 | `silicate_extractor` | Silicate Extractor | Tech: `silicates_and_storage` | `n=1`: `408` Fe; `n≥2`: `170n³` Fe, `85n³` Si | `120n³s` | `+1.8 × m_silicates` Silicates/5s | `6 MW` |
 | `volatile_harvester` | Volatile Harvester | Tech: `volatiles` | `n=1`: `680` Fe, `425` Si; `n≥2`: `238n³` Fe, `153n³` Si, `68n³` Vo | `150n³s` | `+1.2 × m_volatiles` Volatiles/5s | `8 MW` |
-| `orbital_beacon` | Orbital Survey Beacon | Tech: `orbital_beacon` | `maxLevel: 1`: `17,000` Fe, `12,750` Si, `7,650` Vo | `120s` | **Milestone 1 Win Condition** (when online at 100% grid efficiency) | `20 MW` |
+| `space_elevator` | Space Elevator | Tech: `space_elevator` | `maxLevel: 1`: `17,000` Fe, `12,750` Si, `7,650` Vo | `120s` | **Milestone 1 Win Condition** (when online at 100% grid efficiency) | `20 MW` |
 
 ## Linear Technology Tree
 The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is default active). Before **`Ferrite Miner` reaches `Lv 3`**, locked nodes remain hidden behind a prerequisite hint box; reaching `Lv 3` unlocks the first research node.
@@ -42,14 +42,15 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
    - Cost: `5,100 Ferrite`, `3,060 Silicates`
    - Duration: `420s` (`7m`)
    - Unlocks: `Volatile Harvester`
-3. **Orbital Survey Telemetry** (`orbital_beacon`)
+3. **Space Elevator** (`space_elevator`)
    - Prerequisite: `volatiles` researched & `volatile_harvester >= 3`
    - Cost: `9,350 Ferrite`, `6,800 Silicates`, `4,250 Volatiles`
    - Duration: `630s` (`10m 30s`)
-   - Unlocks: `Orbital Survey Beacon`
+   - Unlocks: `Space Elevator`
 
-## Persistence & Offline Catch-Up
-- **Storage Key**: `astral_empire_save_v1` in `localStorage`.
+## Persistence, Victory Screen & Offline Catch-Up
+- **Victory Screen**: Bringing the **Space Elevator** online at 100% grid efficiency opens a full-art victory `<dialog>` (`assets/art/victory_homeworld.jpg`) with the homeworld epilogue paragraph and Tsiolkovsky quote. Clicking **OK** opens the **Restart Game?** dialog.
+- **Storage Key**: `astral_empire_save_v1` in `localStorage` (saves using legacy `orbital_beacon` keys migrate automatically to `space_elevator`).
 - **Save Version**: `version: 1`.
 - **Autosave**: Every `20 ticks`, immediately after starting/completing builds or research, on victory/reset, and on `visibilitychange` / `beforeunload`.
 - **Offline Simulation**: On load (and when returning to a hidden tab), simulates elapsed time since `lastTickAt`, clamped to **`86,400s` (24 hours)**. Skips catch-up when `< 5s` elapsed. Advances/completes active build and research timers via `tick()`. If `elapsedSec >= 30`, shows a "Welcome Back" summary dialog displaying unlocked resources gathered (capped at current Storage Depot limits) and completed builds/research.
@@ -78,12 +79,12 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
     "ferrite_miner": 0,
     "silicate_extractor": 0,
     "volatile_harvester": 0,
-    "orbital_beacon": 0
+    "space_elevator": 0
   },
   "tech": {
     "silicates_and_storage": false,
     "volatiles": false,
-    "orbital_beacon": false
+    "space_elevator": false
   },
   "activeBuilds": {
     "buildings": {},

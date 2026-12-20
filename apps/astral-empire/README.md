@@ -3,7 +3,7 @@
 A seeded 4X space idle game built with pure HTML, vanilla CSS, and modular JavaScript. Zero build step required.
 
 ## Milestone 1 — Single Tier-1 Planet
-Start from a Colony Lander on a procedurally generated **Tier-1 rocky world** and expand your power grid and extractors to bring the **Orbital Survey Beacon** online at 100% grid efficiency.
+Start from a Colony Lander on a procedurally generated **Tier-1 rocky world** and expand your power grid and extractors to bring the **Space Elevator** online at 100% grid efficiency.
 
 ### Features
 - **Static Deep-Space Starfield**: Crisp HiDPI cross-flare star canvas adapted from `apps/sleep-sound` (renders once on load/resize for 0% idle GPU usage), paired with dark glassmorphism cards.
@@ -14,10 +14,10 @@ Start from a Colony Lander on a procedurally generated **Tier-1 rocky world** an
 - **Linear Technology Tree**: First research unlocks at `Ferrite Miner Lv 3` (locked nodes remain hidden behind a prerequisite hint):
   - `Ferrite Miner Lv 3` → **Silicate Extraction & Depot Logistics** (`Silicate Extractor`, `Storage Depot`)
   - `Silicate Extractor Lv 3` → **Cryo-Volatile Harvesting** (`Volatile Harvester`)
-  - `Volatile Harvester Lv 3` → **Orbital Survey Telemetry** (`Orbital Survey Beacon`)
+  - `Volatile Harvester Lv 3` → **Space Elevator** (`Space Elevator`)
 - **Cinematic Building Artwork**: Monumental hard-surface sci-fi concept art across all 6 Tier-1 structures with **alternating daytime and nighttime** lighting (see [ART_DIRECTION.md](doc/ART_DIRECTION.md)).
-- **Row-by-Row Planet UI & Debug Params**: Single compact storage line at the top of the **Planet** tab, unified storage cap across all resources (`3,400 × (1 + 2L³)`), 5-second simulation ticks (`+2.5 / +1.8 / +1.2` per 5s), parallel construction/research progress bars (multi-level buildings: `17×` `n³` cost, `60s–150s × n³` time at `+1 progress/s`, linear `n` output; Orbital Beacon `120s`; tech nodes: fixed costs and `3m 30s`/`7m`/`10m 30s` durations), progressive hiding of locked items, full-size hover art preview on `> 1080p` displays, `?unlock_all` (bare or any value other than `0`/`false`/`off`) to preview everything unlocked, and `?tick_rate=N` (clamped `0.1`–`1000`) to speed up or slow down in-game seconds per real second.
-- **Persistence & Offline Catch-Up**: Autosaves to `localStorage` (`astral_empire_save_v1`) with up to 24h capped offline simulation and a native `<dialog>` Reset / New Seed flow (supports custom seeds).
+- **Row-by-Row Planet UI & Debug Params**: Single compact storage line at the top of the **Planet** tab, unified storage cap across all resources (`3,400 × (1 + 2L³)`), 5-second simulation ticks (`+2.5 / +1.8 / +1.2` per 5s), parallel construction/research progress bars (multi-level buildings: `17×` `n³` cost, `60s–150s × n³` time at `+1 progress/s`, linear `n` output; Space Elevator `120s`; tech nodes: fixed costs and `3m 30s`/`7m`/`10m 30s` durations), progressive hiding of locked items, full-size hover art preview on `> 1080p` displays, `?unlock_all` (bare or any value other than `0`/`false`/`off`) to preview everything unlocked, and `?tick_rate=N` (clamped `0.1`–`1000`) to speed up or slow down in-game seconds per real second.
+- **Victory Screen & Persistence**: Completing the Space Elevator at 100% grid efficiency displays a full-art victory modal (clicking **OK** opens the Restart Game dialog). Autosaves to `localStorage` (`astral_empire_save_v1`) with up to 24h capped offline simulation and a native `<dialog>` Reset / New Seed flow (supports custom seeds).
 
 ## Local Development
 Serve locally using the centralized launcher script:

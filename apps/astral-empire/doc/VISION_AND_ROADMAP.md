@@ -3,7 +3,7 @@
 ## Vision
 **Astral Empire** is a browser-based 4X space idle game built around pure client-side simulation, deterministic seeded galaxies, and satisfying resource-chain automation.
 
-Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing solar power grids and mineral extraction to launch an **Orbital Survey Beacon**. From that first foothold, the game expands across specialized planets, inter-planetary freighter fleets, and eventually **inter-solar-system warp logistics chains** balancing supply, demand, and power across an entire galaxy.
+Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing solar power grids and mineral extraction to construct a **Space Elevator**. From that first foothold, the game expands across specialized planets, inter-planetary freighter fleets, and eventually **inter-solar-system warp logistics chains** balancing supply, demand, and power across an entire galaxy.
 
 ## Core Pillars
 1. **Deterministic Seeded Worlds**: Every new game rolls a shareable seed (`AE-XXXX-XXXX`) driving planet naming and resource abundance multipliers.
@@ -21,13 +21,13 @@ Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing 
   - Start: **Solar Array**, **Ferrite Miner**, `340 Ferrite` starting stockpile, and `+1.0 Ferrite / 5s` emergency lander trickle while `ferrite_miner === 0`.
   - `Ferrite Miner Lv 3` → unlocks first research node on the **Technology Tree** tab → **Silicate Extraction & Depot Logistics** (`Silicate Extractor`, `Storage Depot`).
   - `Silicate Extractor Lv 3` → **Cryo-Volatile Harvesting** (`Volatile Harvester`).
-  - `Volatile Harvester Lv 3` → **Orbital Survey Telemetry** (`Orbital Survey Beacon`).
-- Milestone 1 win condition: Construct the **Orbital Survey Beacon** and bring it online at **100% grid efficiency**.
+  - `Volatile Harvester Lv 3` → **Space Elevator** (`Space Elevator`).
+- Milestone 1 win condition: Construct the **Space Elevator** and bring it online at **100% grid efficiency**.
 - `localStorage` autosave with 24-hour capped offline catch-up and Reset/New Seed modal (supports custom seeds).
 - Unified Cinematic Concept Illustration art across all 6 Tier-1 structures with alternating day/night lighting (see [ART_DIRECTION.md](ART_DIRECTION.md)).
 
 ### Milestone 2 — Local Solar System & Tier-2 Worlds
-- Orbital Survey Beacon reveals neighboring planets within the starter solar system.
+- Space Elevator opens high orbit and neighboring planets within the starter solar system.
 - Introduce **Tier-2 Industrial / Tectonic** worlds (**Titanium**, **Rare Earths**, **Hydrocarbons**).
 - Introduce the **Efficiency Upgrade** tech tree (extractor throughput, solar efficiency, storage compression).
 - Allow full `[50%, 200%]` planet yield variance on newly surveyed worlds.

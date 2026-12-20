@@ -27,7 +27,7 @@
     ferrite_miner: 'assets/art/ferrite_miner.jpg',
     silicate_extractor: 'assets/art/silicate_extractor.jpg',
     volatile_harvester: 'assets/art/volatile_harvester.jpg',
-    orbital_beacon: 'assets/art/orbital_beacon.jpg'
+    space_elevator: 'assets/art/space_elevator.jpg'
   };
 
   const RESOURCE_LABELS = {
@@ -86,8 +86,6 @@
     offlineElapsedText: document.getElementById('offlineElapsedText'),
     offlineGainsBox: document.getElementById('offlineGainsBox'),
     victoryDialog: document.getElementById('victoryDialog'),
-    victoryText: document.getElementById('victoryText'),
-    victoryStatsBox: document.getElementById('victoryStatsBox'),
 
     tabs: Array.from(document.querySelectorAll('[role="tab"]')),
     panels: Array.from(document.querySelectorAll('[role="tabpanel"]'))
@@ -506,11 +504,11 @@
         const nextCap = Engine.getUnifiedStorageCap(level + 1);
         refs.primaryLabel.textContent = 'Capacity:';
         refs.primaryValue.textContent = `${fmt(derived.cap)} each (next: ${fmt(nextCap)})`;
-      } else if (id === 'orbital_beacon') {
+      } else if (id === 'space_elevator') {
         refs.primaryLabel.textContent = 'Status:';
         refs.primaryValue.textContent = level >= 1
-          ? (derived.isBrownout ? 'Needs 100% Grid' : 'Transmitting')
-          : 'Awaiting Launch';
+          ? (derived.isBrownout ? 'Needs 100% Grid' : 'Operational')
+          : 'Awaiting Construction';
       } else {
         const resKey = def.outputResource;
         const perLv = def.baseOutput * state.planet.multipliers[resKey] * derived.gridEfficiency;
@@ -747,8 +745,8 @@
 
     for (const b of result.completedBuildings) {
       const def = Engine.BUILDING_DEFS[b.id];
-      if (b.id === 'orbital_beacon') {
-        showToast('Orbital Survey Beacon online!');
+      if (b.id === 'space_elevator') {
+        showToast('Space Elevator online!');
       } else if (b.id === 'ferrite_miner' && b.level === 3) {
         showToast('New Technology Tree research available!');
         shouldRenderTech = true;
@@ -777,14 +775,9 @@
   function maybeShowVictoryModal() {
     if (!state.milestoneWon || victoryModalShown) return;
     victoryModalShown = true;
-    dom.victoryText.textContent = `${state.planet.name} (Seed: ${state.seed}) has brought its Orbital Survey Beacon online at 100% grid efficiency.`;
-    dom.victoryStatsBox.innerHTML = `
-      <div>Total Ferrite Mined: <strong>${fmt(state.stats.totalFerrite)}</strong></div>
-      <div>Total Silicates Refined: <strong>${fmt(state.stats.totalSilicates)}</strong></div>
-      <div>Total Volatiles Harvested: <strong>${fmt(state.stats.totalVolatiles)}</strong></div>
-      <div>Play Time: <strong>${fmtDuration(state.stats.playTimeSeconds)}</strong></div>
-    `;
-    dom.victoryDialog.showModal();
+    if (!dom.victoryDialog.open) {
+      dom.victoryDialog.showModal();
+    }
   }
 
   function maybeShowOfflineModal(report) {
@@ -934,7 +927,7 @@
     dom.victoryDialog.addEventListener('close', () => {
       const action = dom.victoryDialog.returnValue;
       dom.victoryDialog.returnValue = '';
-      if (action === 'newseed') {
+      if (action === 'ok') {
         openResetModal();
       }
     });

@@ -32,7 +32,7 @@
     'ferrite_miner',
     'silicate_extractor',
     'volatile_harvester',
-    'orbital_beacon'
+    'space_elevator'
   ];
 
   function getUnifiedStorageCap(level) {
@@ -143,11 +143,11 @@
         return 150 * Math.pow(n, 3);
       }
     },
-    orbital_beacon: {
-      id: 'orbital_beacon',
-      name: 'Orbital Survey Beacon',
-      shortDesc: 'Deep-space telemetry spire that charts neighboring worlds for Milestone 1.',
-      requiresTech: 'orbital_beacon',
+    space_elevator: {
+      id: 'space_elevator',
+      name: 'Space Elevator',
+      shortDesc: 'Orbital tether linking surface industry to high orbit — completes Milestone 1.',
+      requiresTech: 'space_elevator',
       maxLevel: 1,
       baseOutput: 0,
       outputResource: null,
@@ -167,7 +167,7 @@
     }
   };
 
-  const TECH_ORDER = ['silicates_and_storage', 'volatiles', 'orbital_beacon'];
+  const TECH_ORDER = ['silicates_and_storage', 'volatiles', 'space_elevator'];
 
   const TECH_DEFS = {
     silicates_and_storage: {
@@ -190,11 +190,11 @@
       cost: { ferrite: 5100, silicates: 3060 },
       duration: 420
     },
-    orbital_beacon: {
-      id: 'orbital_beacon',
-      name: 'Orbital Survey Telemetry',
-      shortDesc: 'Unlocks the Orbital Survey Beacon — Milestone 1 victory structure.',
-      unlocks: ['Orbital Survey Beacon'],
+    space_elevator: {
+      id: 'space_elevator',
+      name: 'Space Elevator',
+      shortDesc: 'Unlocks the Space Elevator — Milestone 1 victory megastructure.',
+      unlocks: ['Space Elevator'],
       requiresBuilding: { id: 'volatile_harvester', level: 3 },
       requiresTech: 'volatiles',
       cost: { ferrite: 9350, silicates: 6800, volatiles: 4250 },
@@ -321,12 +321,12 @@
         ferrite_miner: 0,
         silicate_extractor: 0,
         volatile_harvester: 0,
-        orbital_beacon: 0
+        space_elevator: 0
       },
       tech: {
         silicates_and_storage: false,
         volatiles: false,
-        orbital_beacon: false
+        space_elevator: false
       },
       activeBuilds: {
         buildings: {},
@@ -624,7 +624,7 @@
       }
 
       const stepDerived = getDerivedRates(state);
-      if (!state.milestoneWon && state.buildings.orbital_beacon >= 1 && stepDerived.gridEfficiency >= 1 - 1e-9) {
+      if (!state.milestoneWon && state.buildings.space_elevator >= 1 && stepDerived.gridEfficiency >= 1 - 1e-9) {
         state.milestoneWon = true;
         state.milestoneWonAt = nowMs;
       }
@@ -633,7 +633,7 @@
     }
 
     const postDerived = getDerivedRates(state);
-    if (!state.milestoneWon && state.buildings.orbital_beacon >= 1 && postDerived.gridEfficiency >= 1 - 1e-9) {
+    if (!state.milestoneWon && state.buildings.space_elevator >= 1 && postDerived.gridEfficiency >= 1 - 1e-9) {
       state.milestoneWon = true;
       state.milestoneWonAt = nowMs;
     }
@@ -712,19 +712,27 @@
     }
     for (const id of BUILDING_ORDER) {
       const def = BUILDING_DEFS[id];
-      const rawVal = Number(raw.buildings[id]);
+      const rawField = raw.buildings[id] !== undefined
+        ? raw.buildings[id]
+        : (id === 'space_elevator' ? raw.buildings.orbital_beacon : undefined);
+      const rawVal = Number(rawField);
       const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
       base.buildings[id] = Math.min(def.maxLevel === Infinity ? 999 : def.maxLevel, val);
     }
     for (const id of TECH_ORDER) {
-      base.tech[id] = Boolean(raw.tech[id]);
+      const rawTech = raw.tech[id] !== undefined
+        ? raw.tech[id]
+        : (id === 'space_elevator' ? raw.tech.orbital_beacon : undefined);
+      base.tech[id] = Boolean(rawTech);
     }
     // Restore active parallel construction / research timers
     if (raw.activeBuilds && typeof raw.activeBuilds === 'object') {
       if (raw.activeBuilds.buildings && typeof raw.activeBuilds.buildings === 'object') {
         for (const id of BUILDING_ORDER) {
           const def = BUILDING_DEFS[id];
-          const job = raw.activeBuilds.buildings[id];
+          const job = raw.activeBuilds.buildings[id] !== undefined
+            ? raw.activeBuilds.buildings[id]
+            : (id === 'space_elevator' ? raw.activeBuilds.buildings.orbital_beacon : undefined);
           if (!job || typeof job !== 'object') continue;
           const duration = Number(job.duration);
           const targetLevel = Number(job.targetLevel);
@@ -744,7 +752,9 @@
       }
       if (raw.activeBuilds.tech && typeof raw.activeBuilds.tech === 'object') {
         for (const id of TECH_ORDER) {
-          const job = raw.activeBuilds.tech[id];
+          const job = raw.activeBuilds.tech[id] !== undefined
+            ? raw.activeBuilds.tech[id]
+            : (id === 'space_elevator' ? raw.activeBuilds.tech.orbital_beacon : undefined);
           if (!job || typeof job !== 'object') continue;
           const duration = Number(job.duration);
           const progress = finiteNonNeg(job.progress, 0);

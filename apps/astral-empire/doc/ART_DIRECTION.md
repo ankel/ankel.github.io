@@ -17,6 +17,9 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | **3** | Ferrite Miner | `assets/art/ferrite_miner.jpg` | **Deep Starry Night** (volumetric cyan/amber work beams) |
 | **4** | Silicate Extractor | `assets/art/silicate_extractor.jpg` | **Bright Daytime** (sunlit quartz dust plumes) |
 | **5** | Volatile Harvester | `assets/art/volatile_harvester.jpg` | **Deep Starry Night** (cyan vapor vents, frosted crater) |
-| **6** | Orbital Survey Beacon | `assets/art/orbital_beacon.jpg` | **Bright Morning Daylight** (clear sunlit sky, wispy clouds) |
+| **6** | Space Elevator | `assets/art/space_elevator.jpg` | **Bright Daylight / High Orbit** (sunlit coastal city ascending into starry sky, `1:1` crop scaled to `1024×1024`) |
+
+## Victory Illustration
+- **Milestone 1 Complete**: `assets/art/victory_homeworld.jpg` (`4:3`, `1024×768`) — observation deck overlooking an orbital ring and the unified homeworld, paired with the Tsiolkovsky epilogue.
 
 > **Future Tiers Note**: When generating artwork for Tier-2, Tier-3, and Tier-4 structures, continue alternating bright daylight / golden hour with starry night / atmospheric dusk scenes so adjacent rows contrast clearly.

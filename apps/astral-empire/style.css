@@ -1007,6 +1007,71 @@ dialog::backdrop {
   border-top: 1px solid rgba(148, 163, 184, 0.14);
 }
 
+.victory-dialog {
+  width: min(92vw, 660px);
+  max-height: 92dvh;
+  overflow: hidden;
+}
+
+.victory-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+
+.victory-hero {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 46dvh;
+  overflow: hidden;
+  background: #020617;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  flex-shrink: 0;
+}
+
+.victory-hero img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+  display: block;
+}
+
+.victory-body {
+  overflow-y: auto;
+  gap: 14px;
+}
+
+.victory-story {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: #e2e8f0;
+}
+
+.victory-quote {
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent);
+  background: rgba(2, 6, 23, 0.5);
+  border-radius: 0 12px 12px 0;
+}
+
+.victory-quote blockquote {
+  margin: 0;
+  font-size: 0.88rem;
+  font-style: italic;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.victory-quote figcaption {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .app-shell {
@@ -1080,6 +1145,12 @@ dialog::backdrop {
     align-items: stretch;
     width: 100%;
     min-width: 0;
+  }
+  .victory-hero {
+    max-height: 36dvh;
+  }
+  .victory-body {
+    padding: 16px 18px 12px;
   }
 }
 
