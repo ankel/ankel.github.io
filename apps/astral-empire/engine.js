@@ -218,8 +218,8 @@
       unlocks: ['Silicate Extractor', 'Storage Depot'],
       requiresBuilding: { id: 'ferrite_miner', level: 3 },
       requiresTech: null,
-      cost: { ferrite: 2040 },
-      duration: 210
+      cost: {},
+      duration: 630
     },
     volatiles: {
       id: 'volatiles',
@@ -228,8 +228,8 @@
       unlocks: ['Volatile Harvester'],
       requiresBuilding: { id: 'silicate_extractor', level: 3 },
       requiresTech: 'silicates_and_storage',
-      cost: { ferrite: 5100, silicates: 3060 },
-      duration: 420
+      cost: {},
+      duration: 1260
     },
     space_elevator: {
       id: 'space_elevator',
@@ -238,8 +238,8 @@
       unlocks: ['Space Elevator'],
       requiresBuilding: { id: 'volatile_harvester', level: 3 },
       requiresTech: 'volatiles',
-      cost: { ferrite: 9350, silicates: 6800, volatiles: 4250 },
-      duration: 630
+      cost: {},
+      duration: 1890
     }
   };
 
@@ -326,7 +326,11 @@
 
     const prefix = PLANET_PREFIXES[Math.floor(rng() * PLANET_PREFIXES.length)];
     const number = 1 + Math.floor(rng() * 89);
-    const orbit = PLANET_ORBITS[Math.floor(rng() * PLANET_ORBITS.length)];
+    const orbit = typeof options.orbit === 'string' && options.orbit.trim()
+      ? options.orbit.trim()
+      : (isStarter
+        ? PLANET_ORBITS[0]
+        : PLANET_ORBITS[1 + Math.floor(rng() * (PLANET_ORBITS.length - 1))]);
     const minMult = isStarter ? 0.9 : 0.5;
     const maxMult = isStarter ? 1.5 : 2.0;
 

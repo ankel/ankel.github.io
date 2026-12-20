@@ -72,6 +72,19 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     const belowRatio = below / total;
     assert.ok(belowRatio > 0.45 && belowRatio < 0.55, `Expected ~50% below 1.00, got ${(belowRatio * 100).toFixed(1)}%`);
   });
+
+  it('always names starter planets ending with a and supports b-e or explicit orbit for future planets', () => {
+    for (let i = 0; i < 20; i++) {
+      const p = generatePlanet(`AE-ORBIT-STARTER-${i}`, { isStarter: true });
+      assert.match(p.name, /-\d+a$/, `Expected starter planet ending in 'a', got ${p.name}`);
+    }
+    const explicit = generatePlanet('AE-ORBIT-EXPLICIT', { isStarter: false, orbit: 'b' });
+    assert.match(explicit.name, /-\d+b$/);
+    for (let i = 0; i < 20; i++) {
+      const p = generatePlanet(`AE-ORBIT-FUTURE-${i}`, { isStarter: false });
+      assert.match(p.name, /-\d+[b-e]$/, `Expected future planet ending in b-e, got ${p.name}`);
+    }
+  });
 });
 
 describe('AstralEngine — Polynomial Scaling & Unified Storage', () => {
@@ -247,25 +260,32 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
     assert.equal(getDerivedRates(state).rates.ferrite, 0.5);
   });
 
-  it('requires sub-stepped completion time for tech research and downstream unlocks', () => {
+  it('requires sub-stepped completion time for free tech research and downstream unlocks', () => {
     const state = createNewGame('AE-TECH-TIME', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
     state.buildings.solar = 1;
     state.buildings.ferrite_miner = 3;
-    state.resources.ferrite = 3000;
+    state.resources.ferrite = 0;
+
+    assert.deepEqual(AstralEngine.TECH_DEFS.silicates_and_storage.cost, {});
+    assert.deepEqual(AstralEngine.TECH_DEFS.volatiles.cost, {});
+    assert.deepEqual(AstralEngine.TECH_DEFS.space_elevator.cost, {});
+    assert.equal(AstralEngine.TECH_DEFS.silicates_and_storage.duration, 630);
+    assert.equal(AstralEngine.TECH_DEFS.volatiles.duration, 1260);
+    assert.equal(AstralEngine.TECH_DEFS.space_elevator.duration, 1890);
 
     assert.equal(canResearchTech(state, 'silicates_and_storage'), true);
     assert.equal(startTechResearch(state, 'silicates_and_storage', 1000), true);
     assert.equal(state.tech.silicates_and_storage, false);
     assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), false);
 
-    // Halfway through 210s (3m 30s) research
-    tick(state, 105, 106000);
+    // Halfway through 630s (10m 30s) research
+    tick(state, 315, 316000);
     assert.equal(state.tech.silicates_and_storage, false);
-    assert.equal(state.activeBuilds.tech.silicates_and_storage.progress, 105);
+    assert.equal(state.activeBuilds.tech.silicates_and_storage.progress, 315);
 
     // Finish research
-    const done = tick(state, 105, 211000);
+    const done = tick(state, 315, 631000);
     assert.equal(done.completedTechs.length, 1);
     assert.equal(state.tech.silicates_and_storage, true);
     assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), true);
@@ -370,7 +390,7 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
     function ensureStorageFor(cost) {
       while (true) {
         const cap = getStorageCaps(state).ferrite;
-        const maxNeeded = Math.max(...Object.values(cost));
+        const maxNeeded = Math.max(0, ...Object.values(cost));
         if (cap >= maxNeeded) break;
         const dc = getBuildingCost(state, 'storage_depot');
         assert.ok(dc, 'Storage depot must be buildable');

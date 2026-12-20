@@ -428,7 +428,7 @@ input:focus-visible,
 
 .storage-resources-viewport.is-scrolling .storage-resources-track {
   will-change: transform;
-  animation: storage-marquee var(--marquee-duration, 12s) linear infinite;
+  animation: storage-marquee var(--marquee-duration, 15s) linear infinite;
 }
 
 @keyframes storage-marquee {

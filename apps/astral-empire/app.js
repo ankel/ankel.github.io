@@ -407,8 +407,9 @@
     }
 
     viewport.classList.add('is-scrolling');
+    const MARQUEE_SPEED_PX_PER_SEC = 32;
     const groupWidth = rawContentWidth + 24;
-    const duration = Math.max(7, Math.round((groupWidth / 40) * 10) / 10);
+    const duration = Math.max(8.8, Math.round((groupWidth / MARQUEE_SPEED_PX_PER_SEC) * 10) / 10);
     if (Math.abs(duration - lastMarqueeDuration) >= 0.5) {
       viewport.style.setProperty('--marquee-duration', `${duration}s`);
       lastMarqueeDuration = duration;
@@ -577,9 +578,13 @@
         done.textContent = `Unlocked: ${def.unlocks.join(', ')}`;
         action.appendChild(done);
       } else {
-        const costList = document.createElement('div');
-        costList.className = 'cost-list';
-        renderCostChips(costList, def.cost);
+        const hasCost = def.cost && Object.keys(def.cost).length > 0;
+        let costList = null;
+        if (hasCost) {
+          costList = document.createElement('div');
+          costList.className = 'cost-list';
+          renderCostChips(costList, def.cost);
+        }
 
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -596,7 +601,7 @@
 
         const progress = createProgressBar(`${def.name} research progress`);
         if (activeJob) {
-          costList.hidden = true;
+          if (costList) costList.hidden = true;
           btn.hidden = true;
           progress.wrap.hidden = false;
           updateProgressBar(
@@ -607,7 +612,11 @@
           );
         }
 
-        action.append(costList, btn, progress.wrap);
+        if (costList) {
+          action.append(costList, btn, progress.wrap);
+        } else {
+          action.append(btn, progress.wrap);
+        }
       }
 
       node.append(info, action);

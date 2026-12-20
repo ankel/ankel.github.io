@@ -13,7 +13,7 @@ A complete, playable, persistent single-planet colony loop ending when the **Spa
   - **Building Cost**: `baseCost × f(n)` (`17×` base) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `space_elevator` uses `[1]` fixed 1-level build)
   - **Building Time**: `baseDuration × f(n)` (`60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`space_elevator` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
   - **Output Rate**: Linear (`∝ n`) per 5-second tick for extractors (`+2.5 / +1.8 / +1.2` per 5s) and `+15 MW/Lv` for Solar (`storage_depot` capacity scales cubically as `3,400 × (1 + 2L³)`)
-  - **Tech Research**: Fixed costs (`17×` base) and fixed linear durations (`210s` / `420s` / `630s`)
+  - **Tech Research**: No resource cost (`cost: {}`) and fixed linear durations (`630s` / `1,260s` / `1,890s`)
 - **Row Order on Planet Tab**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Space Elevator` (locked rows are hidden).
 - **URL Params**: `?unlock_all` (bare or any value other than `0`/`false`/`off`) unlocks all rows/resources/tech for preview without mutating saved state; `?tick_rate=N` sets `N` in-game seconds per real second (clamped to `0.1`–`1000`).
 
@@ -34,18 +34,18 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
 
 1. **Silicate Extraction & Depot Logistics** (`silicates_and_storage`)
    - Prerequisite: `ferrite_miner >= 3`
-   - Cost: `2,040 Ferrite`
-   - Duration: `210s` (`3m 30s`)
+   - Cost: None
+   - Duration: `630s` (`10m 30s`)
    - Unlocks: `Silicate Extractor`, `Storage Depot`
 2. **Cryo-Volatile Harvesting** (`volatiles`)
    - Prerequisite: `silicates_and_storage` researched & `silicate_extractor >= 3`
-   - Cost: `5,100 Ferrite`, `3,060 Silicates`
-   - Duration: `420s` (`7m`)
+   - Cost: None
+   - Duration: `1,260s` (`21m`)
    - Unlocks: `Volatile Harvester`
 3. **Space Elevator** (`space_elevator`)
    - Prerequisite: `volatiles` researched & `volatile_harvester >= 3`
-   - Cost: `9,350 Ferrite`, `6,800 Silicates`, `4,250 Volatiles`
-   - Duration: `630s` (`10m 30s`)
+   - Cost: None
+   - Duration: `1,890s` (`31m 30s`)
    - Unlocks: `Space Elevator`
 
 ## Persistence, Victory Screen & Offline Catch-Up
@@ -62,7 +62,7 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
   "version": 1,
   "seed": "AE-XXXX-XXXX",
   "planet": {
-    "name": "Vanguard-4b",
+    "name": "Vanguard-4a",
     "tier": 1,
     "classification": "Tier-1 Rocky Barren",
     "multipliers": {
