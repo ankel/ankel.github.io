@@ -855,6 +855,25 @@ input:focus-visible,
   color: var(--text-muted);
 }
 
+.footer-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.footer-commit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.commit-sha {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--text-label);
+}
+
 /* Toast notification */
 .toast {
   position: fixed;

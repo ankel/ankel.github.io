@@ -434,6 +434,24 @@ function copyStaticDir(srcDir, destDir) {
   }
 }
 
+export const COMMIT_SHA_PLACEHOLDER = '__COMMIT_SHA__';
+
+/**
+ * Replaces __COMMIT_SHA__ placeholders in a staged HTML file with the 7-char short commit SHA.
+ */
+export function stampCommitShaInHtml(filePath, commitSha) {
+  const shortSha = commitSha ? String(commitSha).trim().slice(0, 7) : '';
+  if (!shortSha || !fs.existsSync(filePath)) return false;
+  const html = fs.readFileSync(filePath, 'utf8');
+  if (!html.includes(COMMIT_SHA_PLACEHOLDER)) return false;
+  fs.writeFileSync(
+    filePath,
+    html.replaceAll(COMMIT_SHA_PLACEHOLDER, escapeHtml(shortSha)),
+    'utf8',
+  );
+  return true;
+}
+
 /**
  * Stages apps/ into outDir for Cloudflare Pages deployment, generating _headers,
  * launcher pages at /index.html and /apps/index.html, and an optional JSON manifest.
@@ -483,6 +501,8 @@ export function stagePreview({
           throw new Error(`Expected build output directory missing: ${distDir}`);
         }
         fs.cpSync(distDir, appDest, { recursive: true });
+        stampCommitShaInHtml(path.join(appDest, 'index.html'), commitSha);
+        stampCommitShaInHtml(path.join(appDest, 'index.htm'), commitSha);
         apps.push({ name, type: 'node', status: 'deployed', changed: isChanged });
       } else {
         apps.push({ name, type: 'node', status: 'skipped-unchanged', changed: false });
@@ -496,6 +516,8 @@ export function stagePreview({
     if (!fs.existsSync(indexHtmlPath) && fs.existsSync(indexHtmPath)) {
       fs.copyFileSync(indexHtmPath, indexHtmlPath);
     }
+    stampCommitShaInHtml(indexHtmlPath, commitSha);
+    stampCommitShaInHtml(indexHtmPath, commitSha);
     apps.push({ name, type: 'static', status: 'deployed', changed: isChanged });
   }
 

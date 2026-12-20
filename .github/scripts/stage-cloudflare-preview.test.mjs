@@ -75,7 +75,7 @@ describe('stage-cloudflare-preview', () => {
       const manifestPath = path.join(tmpRoot, 'manifest.json');
 
       // Static app with excluded files/dirs
-      writeFile(path.join(appsDir, 'demo-static', 'index.html'), '<h1>Demo</h1>');
+      writeFile(path.join(appsDir, 'demo-static', 'index.html'), '<h1>Demo</h1><span>__COMMIT_SHA__</span>');
       writeFile(path.join(appsDir, 'demo-static', 'app.js'), 'console.log(1);');
       writeFile(path.join(appsDir, 'demo-static', 'engine.test.js'), 'test');
       writeFile(path.join(appsDir, 'demo-static', 'doc', 'spec.md'), 'spec');
@@ -107,6 +107,13 @@ describe('stage-cloudflare-preview', () => {
 
       // Static runtime files copied, excluded files/dirs omitted
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'index.html')), true);
+      const stagedDemoHtml = fs.readFileSync(path.join(outDir, 'apps', 'demo-static', 'index.html'), 'utf8');
+      assert.equal(stagedDemoHtml.includes('1234567'), true);
+      assert.equal(stagedDemoHtml.includes('__COMMIT_SHA__'), false);
+      assert.equal(
+        fs.readFileSync(path.join(appsDir, 'demo-static', 'index.html'), 'utf8').includes('__COMMIT_SHA__'),
+        true,
+      );
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'app.js')), true);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'assets', 'a.txt')), true);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'engine.test.js')), false);
@@ -114,6 +121,19 @@ describe('stage-cloudflare-preview', () => {
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'tests')), false);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'README.md')), false);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'demo-static', 'serve.sh')), false);
+
+      // Omitted commitSha leaves placeholder untouched in staged HTML
+      const outNoSha = path.join(tmpRoot, 'out-no-sha');
+      stagePreview({
+        appsDir,
+        outDir: outNoSha,
+        changedApps: [],
+        buildAllNode: false,
+      });
+      assert.equal(
+        fs.readFileSync(path.join(outNoSha, 'apps', 'demo-static', 'index.html'), 'utf8').includes('__COMMIT_SHA__'),
+        true,
+      );
 
       // index.htm duplicated to index.html
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'legacy-htm', 'index.htm')), true);
@@ -167,9 +187,11 @@ describe('stage-cloudflare-preview', () => {
         appsDir: path.join(REPO_ROOT, 'apps'),
         outDir,
         changedApps: [],
+        commitSha: 'abcdef1234567890',
         buildAllNode: false,
       });
 
+      assert.ok(manifest.deployedApps.includes('astral-empire'));
       assert.ok(manifest.deployedApps.includes('decisions'));
       assert.ok(manifest.deployedApps.includes('oakville-snow-globe'));
       assert.ok(manifest.deployedApps.includes('portfolio-rebalance'));
@@ -177,6 +199,15 @@ describe('stage-cloudflare-preview', () => {
       assert.ok(manifest.deployedApps.includes('sleep-sound'));
       assert.deepEqual(manifest.skippedApps, ['wealth-simulator']);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'sleep-sound', 'index.html')), true);
+      const stagedAstralHtml = fs.readFileSync(path.join(outDir, 'apps', 'astral-empire', 'index.html'), 'utf8');
+      assert.equal(stagedAstralHtml.includes('abcdef1'), true);
+      assert.equal(stagedAstralHtml.includes('__COMMIT_SHA__'), false);
+      assert.equal(fs.existsSync(path.join(outDir, 'apps', 'astral-empire', 'engine.test.js')), false);
+      assert.equal(fs.existsSync(path.join(outDir, 'apps', 'astral-empire', 'doc')), false);
+      assert.equal(
+        fs.readFileSync(path.join(REPO_ROOT, 'apps', 'astral-empire', 'index.html'), 'utf8').includes('__COMMIT_SHA__'),
+        true,
+      );
       assert.equal(
         fs.existsSync(path.join(outDir, 'apps', 'oakville-snow-globe', 'globe-logic.test.js')),
         false,

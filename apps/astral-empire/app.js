@@ -74,6 +74,7 @@
 
     saveStatus: document.getElementById('saveStatus'),
     statsSummary: document.getElementById('statsSummary'),
+    commitSha: document.getElementById('commitSha'),
     toast: document.getElementById('toast'),
     artHoverPreview: document.getElementById('artHoverPreview'),
     artHoverImg: document.getElementById('artHoverImg'),
@@ -991,6 +992,15 @@
     window.addEventListener('beforeunload', () => saveState());
   }
 
+  function renderBuildCommit() {
+    if (!dom.commitSha) return;
+    const raw = dom.commitSha.textContent.trim();
+    if (!raw || raw === '__COMMIT_SHA__') {
+      dom.commitSha.textContent = '-------';
+      dom.commitSha.title = 'Local development build';
+    }
+  }
+
   function init() {
     const loaded = loadState();
     let offlineReport = null;
@@ -1008,6 +1018,7 @@
     bindTabs();
     bindEvents();
     syncHighResHoverClass();
+    renderBuildCommit();
     renderPlanetHeader();
     buildRowsOnce();
     renderTechPanel();

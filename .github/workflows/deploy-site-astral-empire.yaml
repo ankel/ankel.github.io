@@ -31,6 +31,24 @@ jobs:
       - name: Run unit tests
         run: node --test engine.test.js
 
+      - name: Stamp commit SHA in footer
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const sha = (process.env.COMMIT_SHA || "").trim().slice(0, 7);
+            if (!/^[0-9a-f]{7}$/i.test(sha)) {
+              throw new Error(`Invalid COMMIT_SHA: "${process.env.COMMIT_SHA}"`);
+            }
+            const html = fs.readFileSync("index.html", "utf8");
+            if (!html.includes("__COMMIT_SHA__")) {
+              throw new Error("Expected __COMMIT_SHA__ placeholder in index.html");
+            }
+            fs.writeFileSync("index.html", html.replaceAll("__COMMIT_SHA__", sha), "utf8");
+            console.log(`Stamped commit SHA ${sha} into apps/astral-empire/index.html`);
+          '
+
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v4
         with:
