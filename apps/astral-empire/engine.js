@@ -12,7 +12,6 @@
   const TICK_INTERVAL_SECONDS = 5; // Resource rates are defined per 5-second tick
   const BASE_FERRITE_TRICKLE = 1.0; // Emergency trickle per 5s tick only while ferrite_miner === 0
   const BASE_STORAGE_CAP = 3400; // Unified cap across all resources at Storage Depot Lv 0 (17x base)
-  const MANUAL_GATHER_AMOUNT = 5; // Retained for engine compatibility
 
   const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -590,16 +589,13 @@
     return true;
   }
 
-  function manualGather(state, nowMs = Date.now()) {
-    const caps = getStorageCaps(state);
-    const before = state.resources.ferrite;
-    const after = Math.min(caps.ferrite, before + MANUAL_GATHER_AMOUNT);
-    const gained = Math.max(0, after - before);
-    state.resources.ferrite = after;
-    state.stats.totalFerrite += gained;
-    state.stats.manualClicks += 1;
-    state.lastTickAt = nowMs;
-    return gained;
+  function maybeCompleteMilestone(state, nowMs) {
+    if (state.milestoneWon || state.buildings.space_elevator < 1) return;
+    const derived = getDerivedRates(state);
+    if (derived.gridEfficiency >= 1 - 1e-9) {
+      state.milestoneWon = true;
+      state.milestoneWonAt = nowMs;
+    }
   }
 
   /**
@@ -676,20 +672,12 @@
         }
       }
 
-      const stepDerived = getDerivedRates(state);
-      if (!state.milestoneWon && state.buildings.space_elevator >= 1 && stepDerived.gridEfficiency >= 1 - 1e-9) {
-        state.milestoneWon = true;
-        state.milestoneWonAt = nowMs;
-      }
+      maybeCompleteMilestone(state, nowMs);
 
       remaining -= stepDt;
     }
 
-    const postDerived = getDerivedRates(state);
-    if (!state.milestoneWon && state.buildings.space_elevator >= 1 && postDerived.gridEfficiency >= 1 - 1e-9) {
-      state.milestoneWon = true;
-      state.milestoneWonAt = nowMs;
-    }
+    maybeCompleteMilestone(state, nowMs);
 
     state.lastTickAt = nowMs;
     return { gained, completedBuildings, completedTechs };
@@ -732,6 +720,11 @@
     return Math.max(0.1, Math.min(10, n));
   }
 
+  function readSaveField(map, id) {
+    if (map[id] !== undefined) return map[id];
+    return id === 'space_elevator' ? map.orbital_beacon : undefined;
+  }
+
   function validateLoadedState(raw, nowMs = Date.now()) {
     if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) {
       return null;
@@ -765,17 +758,13 @@
     }
     for (const id of BUILDING_ORDER) {
       const def = BUILDING_DEFS[id];
-      const rawField = raw.buildings[id] !== undefined
-        ? raw.buildings[id]
-        : (id === 'space_elevator' ? raw.buildings.orbital_beacon : undefined);
+      const rawField = readSaveField(raw.buildings, id);
       const rawVal = Number(rawField);
       const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
       base.buildings[id] = Math.min(def.maxLevel === Infinity ? 999 : def.maxLevel, val);
     }
     for (const id of TECH_ORDER) {
-      const rawTech = raw.tech[id] !== undefined
-        ? raw.tech[id]
-        : (id === 'space_elevator' ? raw.tech.orbital_beacon : undefined);
+      const rawTech = readSaveField(raw.tech, id);
       base.tech[id] = Boolean(rawTech);
     }
     // Restore active parallel construction / research timers
@@ -783,9 +772,7 @@
       if (raw.activeBuilds.buildings && typeof raw.activeBuilds.buildings === 'object') {
         for (const id of BUILDING_ORDER) {
           const def = BUILDING_DEFS[id];
-          const job = raw.activeBuilds.buildings[id] !== undefined
-            ? raw.activeBuilds.buildings[id]
-            : (id === 'space_elevator' ? raw.activeBuilds.buildings.orbital_beacon : undefined);
+          const job = readSaveField(raw.activeBuilds.buildings, id);
           if (!job || typeof job !== 'object') continue;
           const duration = Number(job.duration);
           const targetLevel = Number(job.targetLevel);
@@ -805,9 +792,7 @@
       }
       if (raw.activeBuilds.tech && typeof raw.activeBuilds.tech === 'object') {
         for (const id of TECH_ORDER) {
-          const job = raw.activeBuilds.tech[id] !== undefined
-            ? raw.activeBuilds.tech[id]
-            : (id === 'space_elevator' ? raw.activeBuilds.tech.orbital_beacon : undefined);
+          const job = readSaveField(raw.activeBuilds.tech, id);
           if (!job || typeof job !== 'object') continue;
           const duration = Number(job.duration);
           const progress = finiteNonNeg(job.progress, 0);
@@ -847,7 +832,6 @@
     TICK_INTERVAL_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
-    MANUAL_GATHER_AMOUNT,
     RESOURCE_KEYS,
     BUILDING_ORDER,
     DEFAULT_SCALING_COEFFS,
@@ -876,7 +860,6 @@
     isTechPrereqMet,
     canResearchTech,
     startTechResearch,
-    manualGather,
     tick,
     simulateOfflineProgress,
     validateLoadedState

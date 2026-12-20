@@ -74,7 +74,7 @@
               </div>
 
               <div id="storageResourcesViewport" class="storage-resources-viewport">
-                <div id="storageResourcesTrack" class="storage-resources-track">
+                <div class="storage-resources-track">
                   <div id="storageResourcesPrimary" class="storage-resources-group">
                     <div id="ferriteItem" class="storage-item">
                       <span class="storage-dot ferrite" aria-hidden="true"></span>
@@ -125,6 +125,7 @@
   <!-- Native <dialog> — Full-size building artwork preview -->
   <dialog id="artPreviewDialog" class="art-preview-dialog" aria-labelledby="artPreviewCaption">
     <div class="art-preview-content">
+      <button type="button" id="artPreviewCloseBtn" class="art-preview-close interactive-scale" aria-label="Close artwork preview" autofocus>&times;</button>
       <img id="artPreviewImg" alt="">
       <span id="artPreviewCaption" class="art-preview-caption"></span>
     </div>

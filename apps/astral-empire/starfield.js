@@ -18,6 +18,9 @@
   ];
 
   let resizeTimer = null;
+  let lastWidth = 0;
+  let lastHeight = 0;
+  let lastDpr = 0;
 
   function makeStar(width, height) {
     const color = STAR_HUES[Math.floor(Math.random() * STAR_HUES.length)];
@@ -36,6 +39,11 @@
     const width = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (width === lastWidth && height === lastHeight && dpr === lastDpr) return;
+    lastWidth = width;
+    lastHeight = height;
+    lastDpr = dpr;
 
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);

@@ -51,7 +51,6 @@
     powerStatus: document.getElementById('powerStatus'),
 
     storageResourcesViewport: document.getElementById('storageResourcesViewport'),
-    storageResourcesTrack: document.getElementById('storageResourcesTrack'),
     storageResourcesPrimary: document.getElementById('storageResourcesPrimary'),
     storageResourcesClone: document.getElementById('storageResourcesClone'),
 
@@ -77,6 +76,7 @@
     commitSha: document.getElementById('commitSha'),
     toast: document.getElementById('toast'),
     artPreviewDialog: document.getElementById('artPreviewDialog'),
+    artPreviewCloseBtn: document.getElementById('artPreviewCloseBtn'),
     artPreviewImg: document.getElementById('artPreviewImg'),
     artPreviewCaption: document.getElementById('artPreviewCaption'),
 
@@ -94,7 +94,6 @@
 
   let state = null;
   let lastFrameAt = Date.now();
-  let lastSaveAt = 0;
   let ticksSinceSave = 0;
   let toastTimeoutId = null;
   let victoryModalShown = false;
@@ -151,9 +150,9 @@
     if (!state) return;
     try {
       localStorage.setItem(Engine.SAVE_KEY, JSON.stringify(state));
-      lastSaveAt = Date.now();
+      const savedAt = Date.now();
       ticksSinceSave = 0;
-      dom.saveStatus.textContent = `Saved locally (${new Date(lastSaveAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+      dom.saveStatus.textContent = `Saved locally (${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
     } catch {
       dom.saveStatus.textContent = 'Save unavailable (storage full/blocked)';
     }
@@ -303,7 +302,9 @@
       actionBtn.type = 'button';
       actionBtn.className = 'btn btn-primary interactive-scale';
       actionBtn.addEventListener('click', () => {
-        if (Engine.startBuildingUpgrade(state, id, Date.now(), isUnlockAll)) {
+        const now = Date.now();
+        flushPendingTick(now);
+        if (Engine.startBuildingUpgrade(state, id, now, isUnlockAll)) {
           updateUI();
           saveState();
         }
@@ -592,7 +593,9 @@
         btn.disabled = !affordable;
         btn.textContent = `Research (${fmtDuration(def.duration)})`;
         btn.addEventListener('click', () => {
-          if (Engine.startTechResearch(state, techId, Date.now(), isUnlockAll)) {
+          const now = Date.now();
+          flushPendingTick(now);
+          if (Engine.startTechResearch(state, techId, now, isUnlockAll)) {
             renderTechPanel();
             updateUI();
             saveState();
@@ -836,6 +839,8 @@
 
   function resetGame(customSeed) {
     state = Engine.createNewGame(customSeed, Date.now());
+    lastFrameAt = state.lastTickAt;
+    ticksSinceSave = 0;
     victoryModalShown = false;
     pendingVictoryAfterOffline = false;
     try {
@@ -850,6 +855,26 @@
     updateUI();
     saveState();
     showToast(`Deployed to ${state.planet.name} (${state.seed})`);
+  }
+
+  function flushPendingTick(now = Date.now()) {
+    const dtReal = Math.max(0, Math.min(Engine.MAX_OFFLINE_SECONDS, (now - lastFrameAt) / 1000));
+    lastFrameAt = now;
+    if (dtReal <= 0) return { result: null, wonNow: false };
+    const wasWon = state.milestoneWon;
+    const result = Engine.tick(state, dtReal * tickRate, now);
+    handleCompletions(result);
+    const wonNow = !wasWon && state.milestoneWon;
+    updateUI();
+    if (wonNow) {
+      saveState();
+      if (!dom.offlineDialog.open) {
+        maybeShowVictoryModal();
+      } else {
+        pendingVictoryAfterOffline = true;
+      }
+    }
+    return { result, wonNow };
   }
 
   function runCatchUp(now) {
@@ -928,6 +953,36 @@
         }
       }
     });
+
+    let scrollSentinelsAdded = false;
+    const ensureReducedMotionScrollSentinels = () => {
+      if (
+        scrollSentinelsAdded ||
+        !dom.storageResourcesViewport ||
+        !dom.storageResourcesPrimary ||
+        !(reducedMotionQuery && reducedMotionQuery.matches) ||
+        !(window.CSS && typeof CSS.supports === 'function' && !CSS.supports('animation-timeline', 'scroll()') && window.IntersectionObserver)
+      ) {
+        return;
+      }
+      scrollSentinelsAdded = true;
+      const vp = dom.storageResourcesViewport;
+      const [startSentinel, endSentinel] = [document.createElement('div'), document.createElement('div')];
+      for (const s of [startSentinel, endSentinel]) {
+        s.setAttribute('aria-hidden', 'true');
+        s.style.cssText = 'min-inline-size: 1px; min-block-size: 1px; flex-shrink: 0;';
+      }
+      dom.storageResourcesPrimary.prepend(startSentinel);
+      dom.storageResourcesPrimary.append(endSentinel);
+      const io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          vp.classList.toggle(entry.target === startSentinel ? 'more-start' : 'more-end', !entry.isIntersecting);
+        }
+      }, { root: vp, rootMargin: '1px' });
+      io.observe(startSentinel);
+      io.observe(endSentinel);
+    };
+
     if (dom.storageResourcesViewport) {
       const vp = dom.storageResourcesViewport;
       const resumeMarquee = () => vp.classList.remove('is-paused');
@@ -943,26 +998,14 @@
         window.addEventListener('resize', syncStorageMarquee);
       }
 
-      if (window.CSS && typeof CSS.supports === 'function' && !CSS.supports('animation-timeline', 'scroll()') && window.IntersectionObserver && dom.storageResourcesPrimary) {
-        const [startSentinel, endSentinel] = [document.createElement('div'), document.createElement('div')];
-        for (const s of [startSentinel, endSentinel]) {
-          s.setAttribute('aria-hidden', 'true');
-          s.style.cssText = 'min-inline-size: 1px; min-block-size: 1px; flex-shrink: 0;';
-        }
-        dom.storageResourcesPrimary.prepend(startSentinel);
-        dom.storageResourcesPrimary.append(endSentinel);
-        const io = new IntersectionObserver((entries) => {
-          for (const entry of entries) {
-            vp.classList.toggle(entry.target === startSentinel ? 'more-start' : 'more-end', !entry.isIntersecting);
-          }
-        }, { root: vp, rootMargin: '1px' });
-        io.observe(startSentinel);
-        io.observe(endSentinel);
-      }
+      ensureReducedMotionScrollSentinels();
     }
 
     if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === 'function') {
-      reducedMotionQuery.addEventListener('change', syncStorageMarquee);
+      reducedMotionQuery.addEventListener('change', () => {
+        ensureReducedMotionScrollSentinels();
+        syncStorageMarquee();
+      });
     }
 
     if (dom.artPreviewDialog) {
@@ -970,6 +1013,11 @@
         if (e.target === dom.artPreviewDialog) {
           dom.artPreviewDialog.close();
         }
+      });
+    }
+    if (dom.artPreviewCloseBtn && dom.artPreviewDialog) {
+      dom.artPreviewCloseBtn.addEventListener('click', () => {
+        dom.artPreviewDialog.close();
       });
     }
     window.addEventListener('beforeunload', () => saveState());
@@ -1017,22 +1065,9 @@
     lastFrameAt = Date.now();
     const intervalMs = Math.max(100, Math.round((Engine.TICK_INTERVAL_SECONDS * 1000) / tickRate));
     setInterval(() => {
-      const now = Date.now();
-      const dtReal = Math.max(0, Math.min(Engine.MAX_OFFLINE_SECONDS, (now - lastFrameAt) / 1000));
-      lastFrameAt = now;
-      const wasWon = state.milestoneWon;
-      const result = Engine.tick(state, dtReal * tickRate, now);
-      handleCompletions(result);
-      updateUI();
+      const { wonNow } = flushPendingTick(Date.now());
       ticksSinceSave += 1;
-      if (!wasWon && state.milestoneWon) {
-        saveState();
-        if (!dom.offlineDialog.open) {
-          maybeShowVictoryModal();
-        } else {
-          pendingVictoryAfterOffline = true;
-        }
-      } else if (ticksSinceSave >= SAVE_EVERY_TICKS) {
+      if (!wonNow && ticksSinceSave >= SAVE_EVERY_TICKS) {
         saveState();
       }
     }, intervalMs);

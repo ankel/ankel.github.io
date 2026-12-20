@@ -927,11 +927,8 @@ input:focus-visible,
   color: var(--text-main);
 }
 
-.art-preview-dialog:focus {
-  outline: none;
-}
-
 .art-preview-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -941,6 +938,29 @@ input:focus-visible,
   background: rgba(2, 6, 23, 0.94);
   border: 1px solid rgba(148, 163, 184, 0.38);
   box-shadow: 0 32px 96px rgba(0, 0, 0, 0.78);
+}
+
+.art-preview-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(2, 6, 23, 0.82);
+  color: #f8fafc;
+  font-size: 1.35rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.art-preview-close:hover {
+  background: rgba(30, 41, 59, 0.95);
+  border-color: var(--accent);
 }
 
 .art-preview-content img {
@@ -1147,11 +1167,17 @@ dialog::backdrop {
   }
   .storage-power {
     display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
     width: 100%;
     padding-right: 0;
     padding-bottom: 8px;
     border-right: none;
     border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  }
+  .art-preview-close {
+    width: 44px;
+    height: 44px;
   }
   .storage-power .storage-badge {
     margin-left: auto;

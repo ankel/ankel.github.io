@@ -30,7 +30,8 @@ This document defines architecture standards, tech stack rules, testing requirem
 ### 3. Unit Tests & CI/CD Isolation
 - **Unit Testing**: If complexity warrants it (e.g. algorithms, mathematical models, state machines, cryptographics), create unit test JS files (e.g. `*.test.js`).
 - **Runtime Compatibility**: All unit test files must be directly runnable with **Node.js** (`node <file>.test.js` or `node --test`) or **Bun** (`bun test`). Do not require heavy test harnesses or transpilation.
-- **Exclude from gh-pages**: Unit tests, test suites, and internal scripts must **never be deployed to GitHub Pages**. In the app's `.github/workflows/deploy-site-<app-name>.yaml`, always ensure test files and server scripts are excluded:
+- **High-Value Tests Only**: Focus tests on behavioral logic, invariants, state transitions, boundary/edge cases, and save or schema migrations; avoid brittle change-detection tests that only echo static constants, balance numbers, or UI copy.
+- **Exclude from gh-pages**: Unit tests, test suites, docs, and internal scripts must **never be deployed to GitHub Pages**. `peaceiris/actions-gh-pages@v4` takes a comma-separated **`exclude_assets`** string (not a YAML list `exclude`), and setting it overrides the action's default `.github` exclusion—so always keep `.github` in the list:
   ```yaml
   - name: Deploy
     uses: peaceiris/actions-gh-pages@v4
@@ -39,10 +40,7 @@ This document defines architecture standards, tech stack rules, testing requirem
       publish_branch: gh-pages
       publish_dir: ./apps/<app-name>
       destination_dir: apps/<app-name>
-      exclude: |
-        **/*.test.js
-        **/tests/**
-        serve.sh
+      exclude_assets: '.github,**/*.test.js,**/*.spec.js,**/*.test.mjs,**/*.spec.mjs,**/tests/**,doc,doc/**,**/doc/**,README.md,AGENTS.md,.DS_Store,serve.sh'
       commit_message: "deploy <app-name> from: ${{ github.event.head_commit.message }}"
   ```
 

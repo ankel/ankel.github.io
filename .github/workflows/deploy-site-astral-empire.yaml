@@ -56,5 +56,5 @@ jobs:
           publish_branch: gh-pages
           publish_dir: ./apps/astral-empire
           destination_dir: apps/astral-empire
-          exclude_assets: '.github,**/*.test.js,**/tests/**,doc,doc/**,README.md,serve.sh'
+          exclude_assets: '.github,**/*.test.js,**/*.spec.js,**/*.test.mjs,**/*.spec.mjs,**/tests/**,doc,doc/**,**/doc/**,README.md,AGENTS.md,.DS_Store,serve.sh'
           commit_message: "deploy astral-empire from: ${{ github.event.head_commit.message }}"

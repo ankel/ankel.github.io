@@ -34,7 +34,16 @@ export function shouldExcludeEntry(name, isDir) {
   if (EXCLUDED_FILES.has(name)) {
     return true;
   }
-  return name.endsWith('.test.js') || name.endsWith('.spec.js');
+  return (
+    name.endsWith('.test.js') ||
+    name.endsWith('.spec.js') ||
+    name.endsWith('.test.mjs') ||
+    name.endsWith('.spec.mjs')
+  );
+}
+
+function formatShortSha(commitSha) {
+  return commitSha ? String(commitSha).trim().slice(0, 7) : '';
 }
 
 function escapeHtml(value) {
@@ -79,7 +88,7 @@ export function buildIndexHtml({
 } = {}) {
   const changedSet = new Set(changedApps);
   const prodBaseUrl = resolveProdAppsBaseUrl(repo);
-  const shortSha = commitSha ? String(commitSha).slice(0, 7) : '';
+  const shortSha = formatShortSha(commitSha);
 
   const changedDeployedApps = apps.filter(
     (app) => app.status === 'deployed' && (app.changed || changedSet.has(app.name)),
@@ -440,7 +449,7 @@ export const COMMIT_SHA_PLACEHOLDER = '__COMMIT_SHA__';
  * Replaces __COMMIT_SHA__ placeholders in a staged HTML file with the 7-char short commit SHA.
  */
 export function stampCommitShaInHtml(filePath, commitSha) {
-  const shortSha = commitSha ? String(commitSha).trim().slice(0, 7) : '';
+  const shortSha = formatShortSha(commitSha);
   if (!shortSha || !fs.existsSync(filePath)) return false;
   const html = fs.readFileSync(filePath, 'utf8');
   if (!html.includes(COMMIT_SHA_PLACEHOLDER)) return false;
