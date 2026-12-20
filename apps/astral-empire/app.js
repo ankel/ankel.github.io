@@ -456,9 +456,13 @@
       const isMax = level >= def.maxLevel;
       const activeJob = activeBuilds[id] || null;
 
-      refs.row.classList.toggle('is-complete', isMax && def.maxLevel === 1);
-      refs.levelPill.textContent = isMax && def.maxLevel === 1 ? 'ONLINE' : `Lv ${level}`;
-      refs.levelPill.classList.toggle('is-online', isMax && def.maxLevel === 1);
+      const isSingleMax = isMax && def.maxLevel === 1;
+      const isOnline = isSingleMax && !derived.isBrownout;
+      const isLowPower = isSingleMax && derived.isBrownout;
+      refs.row.classList.toggle('is-complete', isOnline);
+      refs.levelPill.textContent = isOnline ? 'ONLINE' : (isLowPower ? 'LOW POWER' : `Lv ${level}`);
+      refs.levelPill.classList.toggle('is-online', isOnline);
+      refs.levelPill.classList.toggle('is-warning', isLowPower);
 
       if (id === 'solar') {
         const perLv = def.baseOutput * state.planet.multipliers.power;
@@ -715,7 +719,10 @@
     for (const b of result.completedBuildings) {
       const def = Engine.BUILDING_DEFS[b.id];
       if (b.id === 'space_elevator') {
-        showToast('Space Elevator online!');
+        const needsPower = !state.milestoneWon && Engine.getDerivedRates(state).isBrownout;
+        showToast(needsPower
+          ? 'Space Elevator built — raise grid to 100% power!'
+          : 'Space Elevator online!');
       } else if (b.id === 'ferrite_miner' && b.level === 3) {
         showToast('New Technology Tree research available!');
         shouldRenderTech = true;

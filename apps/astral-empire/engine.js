@@ -40,6 +40,51 @@
     return BASE_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
   }
 
+  // Default Curve B: f(n) = -1 + 4n - 3n^2 + n^3 (f(1)=1, f(2)=3, f(3)=11, f(4)=31, f(5)=69, f(6)=131)
+  const DEFAULT_SCALING_COEFFS = Object.freeze([-1, 4, -3, 1]);
+
+  const BUILDING_SCALING_COEFFS = Object.freeze({
+    solar: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    storage_depot: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    ferrite_miner: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    silicate_extractor: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    volatile_harvester: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    space_elevator: Object.freeze([1])
+  });
+
+  /**
+   * Evaluates a polynomial with coefficients [c0, c1, c2, ...] at x:
+   * c0 * x^0 + c1 * x^1 + c2 * x^2 + ...
+   */
+  function evaluatePolynomial(coeffs, x) {
+    if (!Array.isArray(coeffs) || coeffs.length === 0) return 0;
+    let total = 0;
+    let power = 1;
+    for (let i = 0; i < coeffs.length; i++) {
+      total += coeffs[i] * power;
+      power *= x;
+    }
+    return total;
+  }
+
+  /**
+   * Calculates scaled cost (scalar or resource-map) from a polynomial coefficient array
+   * and current building level L (evaluated at target level x = L + 1).
+   */
+  function calculatePolynomialCost(baseCost, coeffs, currentLevel) {
+    const n = Math.max(0, Math.floor(Number(currentLevel) || 0)) + 1;
+    const factor = Math.max(0, evaluatePolynomial(coeffs, n));
+    if (typeof baseCost === 'number') {
+      return Math.round(baseCost * factor);
+    }
+    if (!baseCost || typeof baseCost !== 'object') return {};
+    const cost = {};
+    for (const [key, amount] of Object.entries(baseCost)) {
+      cost[key] = Math.round(amount * factor);
+    }
+    return cost;
+  }
+
   const BUILDING_DEFS = {
     solar: {
       id: 'solar',
@@ -47,16 +92,17 @@
       shortDesc: 'Converts stellar irradiance into continuous MW grid capacity.',
       requiresTech: null,
       maxLevel: Infinity,
-      baseOutput: 12,
+      baseOutput: 15,
       outputResource: 'power',
       powerDrawPerLevel: 0,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.solar,
+      baseCost: { ferrite: 68 },
+      baseDuration: 60,
       getCost(level) {
-        const n = level + 1;
-        return { ferrite: 68 * Math.pow(n, 3) };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        const n = level + 1;
-        return 60 * Math.pow(n, 3);
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     storage_depot: {
@@ -68,16 +114,14 @@
       baseOutput: 0,
       outputResource: null,
       powerDrawPerLevel: 0,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.storage_depot,
+      baseCost: { ferrite: 204, silicates: 102 },
+      baseDuration: 90,
       getCost(level) {
-        const n = level + 1;
-        return {
-          ferrite: 204 * Math.pow(n, 3),
-          silicates: 102 * Math.pow(n, 3)
-        };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        const n = level + 1;
-        return 90 * Math.pow(n, 3);
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     ferrite_miner: {
@@ -89,13 +133,14 @@
       baseOutput: 2.5,
       outputResource: 'ferrite',
       powerDrawPerLevel: 4,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.ferrite_miner,
+      baseCost: { ferrite: 102 },
+      baseDuration: 90,
       getCost(level) {
-        const n = level + 1;
-        return { ferrite: 102 * Math.pow(n, 3) };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        const n = level + 1;
-        return 90 * Math.pow(n, 3);
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     silicate_extractor: {
@@ -107,17 +152,16 @@
       baseOutput: 1.8,
       outputResource: 'silicates',
       powerDrawPerLevel: 6,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.silicate_extractor,
+      starterCost: { ferrite: 408 },
+      baseCost: { ferrite: 170, silicates: 85 },
+      baseDuration: 120,
       getCost(level) {
-        const n = level + 1;
-        if (n === 1) return { ferrite: 408 };
-        return {
-          ferrite: 170 * Math.pow(n, 3),
-          silicates: 85 * Math.pow(n, 3)
-        };
+        if (level === 0) return { ...this.starterCost };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        const n = level + 1;
-        return 120 * Math.pow(n, 3);
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     volatile_harvester: {
@@ -129,18 +173,16 @@
       baseOutput: 1.2,
       outputResource: 'volatiles',
       powerDrawPerLevel: 8,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.volatile_harvester,
+      starterCost: { ferrite: 680, silicates: 425 },
+      baseCost: { ferrite: 238, silicates: 153, volatiles: 68 },
+      baseDuration: 150,
       getCost(level) {
-        const n = level + 1;
-        if (n === 1) return { ferrite: 680, silicates: 425 };
-        return {
-          ferrite: 238 * Math.pow(n, 3),
-          silicates: 153 * Math.pow(n, 3),
-          volatiles: 68 * Math.pow(n, 3)
-        };
+        if (level === 0) return { ...this.starterCost };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        const n = level + 1;
-        return 150 * Math.pow(n, 3);
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     space_elevator: {
@@ -152,17 +194,16 @@
       baseOutput: 0,
       outputResource: null,
       powerDrawPerLevel: 20,
+      scalingCoeffs: BUILDING_SCALING_COEFFS.space_elevator,
+      baseCost: { ferrite: 17000, silicates: 12750, volatiles: 7650 },
+      baseDuration: 120,
       getCost(level) {
         if (level >= 1) return {};
-        return {
-          ferrite: 17000,
-          silicates: 12750,
-          volatiles: 7650
-        };
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
         if (level >= 1) return 0;
-        return 120;
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     }
   };
@@ -805,10 +846,14 @@
     MANUAL_GATHER_AMOUNT,
     RESOURCE_KEYS,
     BUILDING_ORDER,
+    DEFAULT_SCALING_COEFFS,
+    BUILDING_SCALING_COEFFS,
     BUILDING_DEFS,
     TECH_ORDER,
     TECH_DEFS,
     getUnifiedStorageCap,
+    evaluatePolynomial,
+    calculatePolynomialCost,
     createRng,
     normalizeSeed,
     generateRandomSeed,

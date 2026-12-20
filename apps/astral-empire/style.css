@@ -609,6 +609,12 @@ input:focus-visible,
   background: var(--success-bg);
 }
 
+.level-pill.is-warning {
+  color: var(--warning);
+  border-color: rgba(251, 191, 36, 0.45);
+  background: var(--warning-bg);
+}
+
 .yield-badge {
   font-size: 0.7rem;
   font-weight: 700;

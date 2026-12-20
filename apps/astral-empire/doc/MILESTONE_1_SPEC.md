@@ -9,24 +9,24 @@ A complete, playable, persistent single-planet colony loop ending when the **Spa
 - **Initial Stockpile**: `340 Ferrite`, `0 Silicates`, `0 Volatiles` (immediately enough for `Solar Array Lv 1` + `Ferrite Miner Lv 1`).
 - **Unified Storage Cap** (`storage_depot = L`): `3,400 × (1 + 2 × L³)` applied identically to Ferrite, Silicates, and Volatiles (`Lv 0: 3,400`, `Lv 1: 10,200`, `Lv 2: 57,800`, `Lv 3: 187,000`).
 - **Tick Cadence**: Engine wakes once every `5s` (scaled by `?tick_rate=N`, floored at `100ms`), adding per-5s production and advancing build/research timers while UI clicks stay instant.
-- **Scaling Curves** (`n = target level = L + 1` for multi-level resource/power buildings):
-  - **Building Cost**: Cubic (`∝ n³`, `17×` base) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `space_elevator` is a fixed 1-level build)
-  - **Building Time**: Cubic (`∝ n³`: `60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`space_elevator` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
-  - **Output Rate**: Linear (`∝ n`) per 5-second tick for extractors (`+2.5 / +1.8 / +1.2` per 5s) and MW for Solar (`storage_depot` capacity scales cubically as `3,400 × (1 + 2L³)`)
+- **Scaling Curves** (`n = target level = L + 1` for multi-level resource/power buildings; each building stores an ascending coefficient array `[c0, c1, c2, c3]` evaluated by `calculatePolynomialCost` at `n`, defaulting to Curve B `[-1, 4, -3, 1]` i.e. `f(n) = n³ - 3n² + 4n - 1` -> `1, 3, 11, 31, 69, 131`):
+  - **Building Cost**: `baseCost × f(n)` (`17×` base) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `space_elevator` uses `[1]` fixed 1-level build)
+  - **Building Time**: `baseDuration × f(n)` (`60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`space_elevator` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
+  - **Output Rate**: Linear (`∝ n`) per 5-second tick for extractors (`+2.5 / +1.8 / +1.2` per 5s) and `+15 MW/Lv` for Solar (`storage_depot` capacity scales cubically as `3,400 × (1 + 2L³)`)
   - **Tech Research**: Fixed costs (`17×` base) and fixed linear durations (`210s` / `420s` / `630s`)
 - **Row Order on Planet Tab**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Space Elevator` (locked rows are hidden).
 - **URL Params**: `?unlock_all` (bare or any value other than `0`/`false`/`off`) unlocks all rows/resources/tech for preview without mutating saved state; `?tick_rate=N` sets `N` in-game seconds per real second (clamped to `0.1`–`1000`).
 
 ## Tier-1 Buildings
-Each building tracks a single level counter `L` (`Lv 0, Lv 1, Lv 2...`), with `n = L + 1` for upgrade formulas.
+Each building tracks a single level counter `L` (`Lv 0, Lv 1, Lv 2...`), with `n = L + 1` and `f(n) = n³ - 3n² + 4n - 1` (coefficient array `[-1, 4, -3, 1]`) for upgrade formulas.
 
 | Building ID | Name | Unlock Gate | Upgrade Cost (`L → L + 1`) | Build Time | Effect per Level | Power Draw |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `solar` | Solar Array | Start | `68n³` Fe | `60n³s` | `+12 × m_power` MW supply | `0 MW` |
-| `storage_depot` | Storage Depot | Tech: `silicates_and_storage` | `204n³` Fe, `102n³` Si | `90n³s` | Unified cap `3,400 × (1 + 2L³)` for Fe/Si/Vo | `0 MW` |
-| `ferrite_miner` | Ferrite Miner | Start | `102n³` Fe | `90n³s` | `+2.5 × m_ferrite` Ferrite/5s | `4 MW` |
-| `silicate_extractor` | Silicate Extractor | Tech: `silicates_and_storage` | `n=1`: `408` Fe; `n≥2`: `170n³` Fe, `85n³` Si | `120n³s` | `+1.8 × m_silicates` Silicates/5s | `6 MW` |
-| `volatile_harvester` | Volatile Harvester | Tech: `volatiles` | `n=1`: `680` Fe, `425` Si; `n≥2`: `238n³` Fe, `153n³` Si, `68n³` Vo | `150n³s` | `+1.2 × m_volatiles` Volatiles/5s | `8 MW` |
+| `solar` | Solar Array | Start | `68·f(n)` Fe | `60·f(n)s` | `+15 × m_power` MW supply | `0 MW` |
+| `storage_depot` | Storage Depot | Tech: `silicates_and_storage` | `204·f(n)` Fe, `102·f(n)` Si | `90·f(n)s` | Unified cap `3,400 × (1 + 2L³)` for Fe/Si/Vo | `0 MW` |
+| `ferrite_miner` | Ferrite Miner | Start | `102·f(n)` Fe | `90·f(n)s` | `+2.5 × m_ferrite` Ferrite/5s | `4 MW` |
+| `silicate_extractor` | Silicate Extractor | Tech: `silicates_and_storage` | `n=1`: `408` Fe; `n≥2`: `170·f(n)` Fe, `85·f(n)` Si | `120·f(n)s` | `+1.8 × m_silicates` Silicates/5s | `6 MW` |
+| `volatile_harvester` | Volatile Harvester | Tech: `volatiles` | `n=1`: `680` Fe, `425` Si; `n≥2`: `238·f(n)` Fe, `153·f(n)` Si, `68·f(n)` Vo | `150·f(n)s` | `+1.2 × m_volatiles` Volatiles/5s | `8 MW` |
 | `space_elevator` | Space Elevator | Tech: `space_elevator` | `maxLevel: 1`: `17,000` Fe, `12,750` Si, `7,650` Vo | `120s` | **Milestone 1 Win Condition** (when online at 100% grid efficiency) | `20 MW` |
 
 ## Linear Technology Tree

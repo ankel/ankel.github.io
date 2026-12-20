@@ -5,6 +5,10 @@ import AstralEngine from './engine.js';
 const {
   MAX_OFFLINE_SECONDS,
   BASE_STORAGE_CAP,
+  DEFAULT_SCALING_COEFFS,
+  BUILDING_SCALING_COEFFS,
+  evaluatePolynomial,
+  calculatePolynomialCost,
   createRng,
   generateRandomSeed,
   rollMultiplier,
@@ -70,7 +74,7 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
   });
 });
 
-describe('AstralEngine — Cubic Cost, Cubic Time & Unified Storage', () => {
+describe('AstralEngine — Polynomial Scaling & Unified Storage', () => {
   it('applies identical unified storage cap scaling as 3400 * (1 + 2 * L^3)', () => {
     assert.equal(BASE_STORAGE_CAP, 3400);
     assert.equal(getUnifiedStorageCap(0), 3400);
@@ -84,29 +88,72 @@ describe('AstralEngine — Cubic Cost, Cubic Time & Unified Storage', () => {
     assert.deepEqual(caps, { ferrite: 57800, silicates: 57800, volatiles: 57800 });
   });
 
-  it('scales building costs cubically (n^3) and durations cubically (n^3)', () => {
+  it('evaluates ascending coefficient arrays [c0, c1, c2, c3, ...] and scales scalar/object costs', () => {
+    assert.deepEqual(DEFAULT_SCALING_COEFFS, [-1, 4, -3, 1]);
+    for (const id of AstralEngine.BUILDING_ORDER) {
+      assert.ok(Array.isArray(BUILDING_SCALING_COEFFS[id]), `Missing coeffs for ${id}`);
+    }
+
+    assert.equal(evaluatePolynomial([1], 5), 1);
+    assert.equal(evaluatePolynomial([2, 5], 3), 17);
+    assert.equal(evaluatePolynomial([1, 0, 2], 4), 33);
+    assert.equal(evaluatePolynomial([-1, 4, -3, 1], 1), 1);
+    assert.equal(evaluatePolynomial([-1, 4, -3, 1], 2), 3);
+    assert.equal(evaluatePolynomial([-1, 4, -3, 1], 3), 11);
+    assert.equal(evaluatePolynomial([-1, 4, -3, 1], 4), 31);
+
+    assert.equal(calculatePolynomialCost(60, [-1, 4, -3, 1], 2), 660);
+    assert.deepEqual(
+      calculatePolynomialCost({ ferrite: 100, silicates: 50 }, [2, 5], 2),
+      { ferrite: 1700, silicates: 850 }
+    );
+  });
+
+  it('scales building costs and durations with Curve B (n^3 - 3n^2 + 4n - 1)', () => {
     const state = createNewGame('AE-CURVE-1', 1000);
-    // Solar Array: cost 68 * n^3, time 60 * n^3
+    // Solar Array: 68 * f(n), time 60 * f(n) where f(1)=1, f(2)=3, f(3)=11
     assert.equal(getBuildingCost(state, 'solar').ferrite, 68);
     assert.equal(getBuildingDuration(state, 'solar'), 60);
-    state.buildings.solar = 1; // n = 2
-    assert.equal(getBuildingCost(state, 'solar').ferrite, 544);
-    assert.equal(getBuildingDuration(state, 'solar'), 480);
-    state.buildings.solar = 2; // n = 3
-    assert.equal(getBuildingCost(state, 'solar').ferrite, 1836);
-    assert.equal(getBuildingDuration(state, 'solar'), 1620);
+    state.buildings.solar = 1; // n = 2 -> factor 3
+    assert.equal(getBuildingCost(state, 'solar').ferrite, 204);
+    assert.equal(getBuildingDuration(state, 'solar'), 180);
+    state.buildings.solar = 2; // n = 3 -> factor 11
+    assert.equal(getBuildingCost(state, 'solar').ferrite, 748);
+    assert.equal(getBuildingDuration(state, 'solar'), 660);
 
-    // Storage Depot & Ferrite Miner: time 90 * n^3
+    // Storage Depot & Ferrite Miner: time 90 * f(n)
     assert.equal(getBuildingDuration(state, 'storage_depot'), 90);
+    state.buildings.storage_depot = 1; // n = 2 -> factor 3
+    assert.equal(getBuildingDuration(state, 'storage_depot'), 270);
     assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 102);
     assert.equal(getBuildingDuration(state, 'ferrite_miner'), 90);
-    state.buildings.ferrite_miner = 2; // n = 3
-    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 2754);
-    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 2430);
+    state.buildings.ferrite_miner = 1; // n = 2 -> factor 3
+    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 306);
+    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 270);
+    state.buildings.ferrite_miner = 2; // n = 3 -> factor 11
+    assert.equal(getBuildingCost(state, 'ferrite_miner').ferrite, 1122);
+    assert.equal(getBuildingDuration(state, 'ferrite_miner'), 990);
 
-    // Silicate Extractor: 120 * n^3, Volatile Harvester: 150 * n^3, Space Elevator: 120s
+    // Silicate Extractor: n=1 custom 408 Fe; n=2 -> 170*3 / 85*3; time 120 * f(n)
+    assert.deepEqual(getBuildingCost(state, 'silicate_extractor'), { ferrite: 408 });
     assert.equal(getBuildingDuration(state, 'silicate_extractor'), 120);
+    state.buildings.silicate_extractor = 1;
+    assert.deepEqual(getBuildingCost(state, 'silicate_extractor'), { ferrite: 510, silicates: 255 });
+    assert.equal(getBuildingDuration(state, 'silicate_extractor'), 360);
+    state.buildings.silicate_extractor = 2;
+    assert.equal(getBuildingDuration(state, 'silicate_extractor'), 1320);
+
+    // Volatile Harvester: n=1 custom 680 Fe / 425 Si; n=2 -> 238*3 / 153*3 / 68*3; time 150 * f(n)
+    assert.deepEqual(getBuildingCost(state, 'volatile_harvester'), { ferrite: 680, silicates: 425 });
     assert.equal(getBuildingDuration(state, 'volatile_harvester'), 150);
+    state.buildings.volatile_harvester = 1;
+    assert.deepEqual(getBuildingCost(state, 'volatile_harvester'), { ferrite: 714, silicates: 459, volatiles: 204 });
+    assert.equal(getBuildingDuration(state, 'volatile_harvester'), 450);
+    state.buildings.volatile_harvester = 2;
+    assert.equal(getBuildingDuration(state, 'volatile_harvester'), 1650);
+
+    // Space Elevator: fixed [1] scaling
+    assert.deepEqual(getBuildingCost(state, 'space_elevator'), { ferrite: 17000, silicates: 12750, volatiles: 7650 });
     assert.equal(getBuildingDuration(state, 'space_elevator'), 120);
   });
 });
@@ -115,11 +162,11 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
   it('runs at 100% efficiency when supply meets or exceeds demand', () => {
     const state = createNewGame('AE-GRID-OK', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
-    state.buildings.solar = 1; // 3 + 12 = 15 MW
+    state.buildings.solar = 1; // 3 + 15 = 18 MW
     state.buildings.ferrite_miner = 2; // 8 MW demand
 
     const rates = getDerivedRates(state);
-    assert.equal(rates.powerSupply, 15);
+    assert.equal(rates.powerSupply, 18);
     assert.equal(rates.powerDemand, 8);
     assert.equal(rates.gridEfficiency, 1);
     assert.equal(rates.isBrownout, false);
@@ -152,8 +199,7 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
     assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), true);
     assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), true);
 
-    // Exact capacity boundary: 1 solar at 1.25x -> 3 + 15 = 18 MW; 3 ferrite miners -> 12 MW
-    state.planet.multipliers.power = 1.25;
+    // Exact capacity boundary: 1 solar at 1.0x -> 3 + 15 = 18 MW; 3 ferrite miners -> 12 MW
     state.buildings.solar = 1;
     state.buildings.ferrite_miner = 3;
     assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), false); // 12 + 4 = 16 <= 18
@@ -420,10 +466,10 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
   it('detects milestone victory mid-tick even if a parallel extractor later causes brownout', () => {
     const state = createNewGame('AE-MID-WIN', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
-    state.buildings.solar = 2; // 3 + 24 = 27 MW
-    state.buildings.ferrite_miner = 1; // 4 MW
-    state.activeBuilds.buildings.space_elevator = { progress: 44, duration: 45, targetLevel: 1 }; // finishes at t+1s -> 24 MW <= 27 MW (100%!)
-    state.activeBuilds.buildings.volatile_harvester = { progress: 2, duration: 5, targetLevel: 1 }; // finishes at t+3s -> 32 MW > 27 MW (brownout)
+    state.buildings.solar = 2; // 3 + 30 = 33 MW
+    state.buildings.ferrite_miner = 3; // 12 MW
+    state.activeBuilds.buildings.space_elevator = { progress: 44, duration: 45, targetLevel: 1 }; // finishes at t+1s -> 32 MW <= 33 MW (100%!)
+    state.activeBuilds.buildings.volatile_harvester = { progress: 2, duration: 5, targetLevel: 1 }; // finishes at t+3s -> 40 MW > 33 MW (brownout)
 
     const res = tick(state, 5, 6000);
     assert.equal(state.buildings.space_elevator, 1);
@@ -436,7 +482,7 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
   it('does not trigger victory when space_elevator completes under brownout', () => {
     const state = createNewGame('AE-ELEVATOR-BROWNOUT', 1000);
     state.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
-    state.buildings.solar = 1; // 15 MW < 20 MW space elevator
+    state.buildings.solar = 1; // 18 MW < 20 MW space elevator
     state.activeBuilds.buildings.space_elevator = { progress: 44, duration: 45, targetLevel: 1 };
 
     tick(state, 2, 3000);
