@@ -4,7 +4,7 @@
 A complete, playable, persistent single-planet colony loop ending when the **Space Elevator** is constructed and powered at **100% grid efficiency**.
 
 ## Starter State
-- **Seed**: Random `AE-XXXX-XXXX` (alphanumeric excluding ambiguous `0/O/1/I`), or user-supplied custom seed on reset. Starter planet names always use orbit `'a'` (`'b'`–`'e'` or explicit `options.orbit` for future non-starter worlds), with all starter yields (`Power`, `Ferrite`, `Silicates`, `Volatiles`) in `[100%, 150%]`.
+- **Seed**: Random `AE-XXXX-XXXX` (alphanumeric excluding ambiguous `0/O/1/I`), or user-supplied custom seed on reset. Generates a deterministic starter solar system (`6–7` planets on orbits `a–f/g`, keyed by `(seed, systemIndex)` for future multi-system galaxies); homeworld `Orbit a` presets all yields (`Power`, `Ferrite`, `Silicates`, `Volatiles`) to `120%` (`1.2`), while rolled colony worlds use inside-budget `[3.0, 4.0]` squared `1–100` weights with a `0.5` floor, independent `[50%, 200%]` log-uniform `Power`, and an unconditional `>= 4.0` system-wide floor per resource (see [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md)).
 - **Colony Lander Baseline**: `+3.0 MW` power supply and an emergency `+1.0 Ferrite / 5s` (`0.2/s`) trickle **only while `ferrite_miner === 0`** (prevents soft-locking without a manual scavenge button).
 - **Initial Stockpile**: `340 Ferrite`, `0 Silicates`, `0 Volatiles` (immediately enough for `Solar Array Lv 1` + `Ferrite Miner Lv 1`).
 - **Unified Storage Cap** (`storage_depot = L`): `3,400 × (1 + 2 × L³)` applied identically to Ferrite, Silicates, and Volatiles (`Lv 0: 3,400`, `Lv 1: 10,200`, `Lv 2: 57,800`, `Lv 3: 187,000`).

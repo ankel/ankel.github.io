@@ -15,7 +15,7 @@ Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing 
 
 ### Milestone 1 — Single Tier-1 Planet (Current)
 - Static HiDPI cross-flare starry backdrop rendered once on load/resize for 0% idle GPU usage, paired with dark glassmorphic UI.
-- Deterministic seeded starter planet with smooth `[100%, 150%]` yields across Power, Ferrite, Silicates, and Volatiles.
+- Deterministic seeded 6–7 planet solar system starting on a preset `120%` (`1.2`) homeworld across Power, Ferrite, Silicates, and Volatiles (galaxy-ready per-system RNG).
 - Universal MW power grid with brownout throttling.
 - Single building level/tier progression (`Lv 0, Lv 1, Lv 2...`) with linear Tech Tree unlocks:
   - Start: **Solar Array**, **Ferrite Miner**, `340 Ferrite` starting stockpile, and `+1.0 Ferrite / 5s` emergency lander trickle while `ferrite_miner === 0`.

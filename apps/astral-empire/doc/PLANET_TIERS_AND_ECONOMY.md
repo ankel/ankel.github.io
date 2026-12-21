@@ -20,20 +20,31 @@ Power is available on **every planet across all 4 tiers**. It is modeled as **re
 
 > **Design Note**: Efficiency upgrades are intentionally deferred to **Tier-2 planets** so Milestone 1 stays crisp and focused on expansion, power balancing, and unlocking the Tier-1 resource chain.
 
-## Randomized Production Multipliers
-Each planet independently rolls a production multiplier for **every resource including Solar Power** using a smooth **log-uniform distribution** so that the lower band (`< 100%`) and upper band (`> 100%`) each have **exact 50% probability**:
+## Solar System & Resource Multiplier Rolling
 
-### Standard Planets (Tier 2+ / Surveyed Worlds): `[50%, 200%]`
-Given uniform PRNG draw $u \in [0, 1)$:
+### Galaxy-Ready Deterministic RNG
+Each solar system is generated from its own deterministic stream keyed by `(galaxySeed, systemIndex)` (via `createRng(\`${normalized}:SYS:${systemIndex}\`)`), stored under `state.galaxy.systems`. Expanding the galaxy to multiple solar systems later will never shift System 1's planets.
 
-$$m(u) = 2^{2u - 1}$$
+- **System Size & Orbits:** Every solar system rolls **6–7 planets** sharing one star name (`<Prefix>-<Number>`), assigned consecutive orbits `a–f` (6 planets) or `a–g` (7 planets).
+- **Starter Solar System (System 0):** Consists of **1 preset homeworld (`Orbit a`) + 5–6 rolled worlds (`Orbits b–f/g`)**.
 
-- $u \in [0, 0.5) \implies m \in [0.50, 1.00)$ (50% chance)
-- $u \in [0.5, 1.0) \implies m \in [1.00, 2.00)$ (50% chance)
+### Starter Homeworld (`Orbit a` of System 0)
+For crisp, predictable Milestone 1 pacing, **all four yields** (`power`, `ferrite`, `silicates`, and `volatiles`) are preset to **`1.20` (`120%`)**. *(On a 6-planet starter system, `Orbit a` can still be boosted above `1.20` if the rare `< 4.0` system-wide floor triggers.)*
 
-### Starter Planet (First Tier-1 Planet): `[100%, 150%]`
-To prevent sluggish or punishing opening rolls, **all** starter planet yields (**Power**, **Ferrite**, **Silicates**, and **Volatiles**) use a smooth log-uniform roll across `[100%, 150%]`:
+### Rolled Colony Worlds (`Orbits b–f/g` & Future Non-Starter Systems)
+- **Resource Rates (`ferrite`, `silicates`, `volatiles`) — Budgeted Squared Weights:**
+  1. Roll a planet budget $B \in [3.0, 4.0]$ uniformly.
+  2. Keep the minimum floor of `0.50` (`50%`) **inside** the budget, leaving distributable budget $D = B - 3 \times 0.50 \in [1.5, 2.5]$.
+  3. For each of the 3 resources, roll an integer $u_i \in \{1, \dots, 100\}$ (avoiding zero-sum edge cases) and square it into weight $w_i = u_i^2$.
+  4. Compute each resource multiplier as:
+     $$m_i = 0.50 + D \cdot \frac{w_i}{w_1 + w_2 + w_3} \in [0.50, 3.00]$$
+  5. Round each multiplier to 2 decimal places (`Math.round(raw * 100) / 100`, clamped to `>= 0.50`).
+- **Solar Power (`power`) — Independent Log-Uniform:**
+  Because power is not transferable between planets, `power` rolls independently on each non-preset planet using the smooth log-uniform distribution across **`[0.50, 2.00]` (`50%–200%`)** (exact 50% odds below/above `100%`):
+  $$m_{\text{power}}(u) = 2^{2u - 1}$$
 
-$$m(u) = 1.50^u \in [1.00, 1.50)$$
+### System-Wide Minimum Safety Floor (`>= 4.0`)
+After all planets in a solar system are rolled, sum each resource (`ferrite`, `silicates`, `volatiles`) across **every planet in the system** (including preset `Orbit a`). This check runs unconditionally for both **6-planet and 7-planet systems** (a non-starter 7-planet system has a raw floor of `7 × 0.5 = 3.5 < 4.0`):
+- If a resource's total rate is `< 4.0`, increase the **highest-rate planet** for that resource (including `Orbit a` if it is highest) by the deficit so the system total equals exactly **`4.00`** (computed in integer hundredths to prevent floating-point drift).
 
-All rolled values are rounded to 2 decimal places (`Math.round(raw * 100) / 100`) and displayed as integer percentages (e.g., `124%`).
+All rolled values are rounded to 2 decimal places and displayed as integer percentages (e.g., `120%`).

@@ -42,7 +42,7 @@ State initialized on load:
   - `storage_depot`: **Lv 3** (`187,000` unified cap per resource)
   - `space_elevator`: **Lv 0** (`20 MW` draw once built)
   - `solar`: dynamically set via `getRequiredSolarLevel()` to the **minimum integer level** that satisfies `BASE_POWER_SUPPLY + solar × 15 × powerMult >= 74 MW` (`54 MW` extractors + `20 MW` Space Elevator):
-    - Starter planets (`100%–150%` power yield): **Lv 5** for `100%–118%`, **Lv 4** for `119%–150%`.
+    - Standard `120%` (`1.2`) starter homeworlds receive **Lv 4** (`75.0 MW`); `getRequiredSolarLevel()` dynamically sizes any custom or non-starter `power` yield.
 - **Technology:** All Tier-1 tech nodes researched (`silicates_and_storage`, `volatiles`, `space_elevator` set to `true`), `techTabUnlocked: true`.
 - **Resources & Stats:** Pre-seeded to the exact **Space Elevator Lv 1** cost (`17,000` Ferrite, `12,750` Silicates, `7,650` Volatiles, derived from `BUILDING_DEFS.space_elevator.getCost(0)` and clamped to storage cap). Totals mirror initial resources; `playTimeSeconds`, `manualClicks`, `tickAccumulator`, and `tickCount` reset to `0`.
 - **Progress Flags:** `activeBuilds` empty, `milestoneWon: false`, `milestoneWonAt: null`.
