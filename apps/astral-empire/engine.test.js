@@ -66,14 +66,14 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     assert.ok(belowRatio > 0.45 && belowRatio < 0.55, `Expected ~50% below 1.00, got ${(belowRatio * 100).toFixed(1)}%`);
   });
 
-  it('rolls starter planet multipliers strictly in [0.90, 1.50] with ~50/50 split around 1.00', () => {
+  it('rolls asymmetric two-sided multipliers strictly in [min, max] with ~50/50 split around 1.00', () => {
     const rng = createRng('STAT-STARTER-42');
     let below = 0;
     const total = 2000;
 
     for (let i = 0; i < total; i++) {
       const m = rollMultiplier(rng, 0.9, 1.5);
-      assert.ok(m >= 0.9 && m <= 1.5, `Starter out of bounds: ${m}`);
+      assert.ok(m >= 0.9 && m <= 1.5, `Asymmetric out of bounds: ${m}`);
       if (m < 1.0) below++;
     }
 
@@ -94,24 +94,26 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     }
   });
 
-  it('forces starter planet power to [1.00, 1.50] without spiking at 1.00 while resources stay in [0.90, 1.50]', () => {
-    let atOne = 0;
-    let belowOnePointTwo = 0;
+  it('clamps all starter planet yields to [1.00, 1.50] without spiking at 1.00', () => {
+    const keys = ['power', ...RESOURCE_KEYS];
+    const atOne = Object.fromEntries(keys.map((k) => [k, 0]));
+    const belowMid = Object.fromEntries(keys.map((k) => [k, 0]));
     const total = 100;
 
     for (let i = 0; i < total; i++) {
-      const p = generatePlanet(`AE-STARTER-PWR-${i}`, { isStarter: true });
-      assert.ok(p.multipliers.power >= 1.0 && p.multipliers.power <= 1.5, `Starter power out of bounds: ${p.multipliers.power}`);
-      if (p.multipliers.power === 1.0) atOne++;
-      if (p.multipliers.power < 1.2) belowOnePointTwo++;
-      for (const key of RESOURCE_KEYS) {
+      const p = generatePlanet(`AE-STARTER-ALL-${i}`, { isStarter: true });
+      for (const key of keys) {
         const m = p.multipliers[key];
-        assert.ok(m >= 0.9 && m <= 1.5, `Starter ${key} out of bounds: ${m}`);
+        assert.ok(m >= 1.0 && m <= 1.5, `Starter ${key} out of bounds: ${m}`);
+        if (m === 1.0) atOne[key]++;
+        if (m < 1.2) belowMid[key]++;
       }
     }
 
-    assert.ok(atOne < total * 0.1, `Expected smooth [1.00, 1.50] distribution, saw ${atOne}/${total} at 1.00`);
-    assert.ok(belowOnePointTwo > total * 0.25 && belowOnePointTwo < total * 0.75, `Expected spread across [1.00, 1.50], got ${belowOnePointTwo}/${total} < 1.2`);
+    for (const key of keys) {
+      assert.ok(atOne[key] < total * 0.1, `Expected smooth [1.00, 1.50] for ${key}, saw ${atOne[key]}/${total} at 1.00`);
+      assert.ok(belowMid[key] > total * 0.25 && belowMid[key] < total * 0.75, `Expected spread across [1.00, 1.50] for ${key}, got ${belowMid[key]}/${total} < 1.2`);
+    }
   });
 });
 
@@ -481,7 +483,7 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
   it('can reach Space Elevator victory from starter Ferrite at minimum starter rolls', () => {
     let now = 1000;
     const state = createNewGame('AE-WORST-CASE', now);
-    state.planet.multipliers = { power: 1.0, ferrite: 0.9, silicates: 0.9, volatiles: 0.9 };
+    state.planet.multipliers = { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 1.0 };
 
     function waitForBuild(buildingId) {
       let guard = 0;

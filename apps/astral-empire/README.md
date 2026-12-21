@@ -8,7 +8,7 @@ Start from a Colony Lander on a procedurally generated **Tier-1 rocky world** an
 ### Features
 - **Static Deep-Space Starfield**: Crisp HiDPI cross-flare star canvas adapted from `apps/sleep-sound` (renders once on load/resize for 0% idle GPU usage), paired with dark glassmorphism cards.
 - **Deterministic Seeded Planets**: Every colony rolls a shareable `AE-XXXX-XXXX` seed driving planet naming and independent resource multipliers:
-  - **Starter Tier-1 Planet**: bounded to `90%–150%` (equal 50% odds below/above 100%) to prevent harsh openings.
+  - **Starter Tier-1 Planet**: bounded to `100%–150%` (smooth log-uniform roll) to prevent sluggish openings.
   - **Standard Surveyed Worlds (Tier 2+)**: smooth log-uniform `50%–200%` (`2^(2u - 1)`).
 - **Universal Power Grid**: Sticky `demand/capacity` MW bar (stacks above resources on mobile) across all tiers. Exceeding supply triggers proportional **brownout throttling** (`Supply / Demand`) instead of hard-locking production; building rows show a yellow power warning when an upgrade would exceed capacity, and a completed Space Elevator displays `LOW POWER` / `Needs 100% Grid` under brownout.
 - **Linear Technology Tree**: First research unlocks at `Ferrite Miner Lv 3` (locked nodes remain hidden behind a prerequisite hint):

@@ -337,7 +337,7 @@
       : (isStarter
         ? PLANET_ORBITS[0]
         : PLANET_ORBITS[1 + Math.floor(rng() * (PLANET_ORBITS.length - 1))]);
-    const minMult = isStarter ? 0.9 : 0.5;
+    const minMult = isStarter ? 1.0 : 0.5;
     const maxMult = isStarter ? 1.5 : 2.0;
 
     return {
@@ -345,7 +345,7 @@
       tier,
       classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
       multipliers: {
-        power: rollMultiplier(rng, isStarter ? 1.0 : minMult, maxMult),
+        power: rollMultiplier(rng, minMult, maxMult),
         ferrite: rollMultiplier(rng, minMult, maxMult),
         silicates: rollMultiplier(rng, minMult, maxMult),
         volatiles: rollMultiplier(rng, minMult, maxMult)
