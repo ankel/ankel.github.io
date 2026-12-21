@@ -307,13 +307,20 @@
 
   /**
    * Smooth log-uniform multiplier roll.
-   * Guarantees exact 50% probability in [min, 1.0] and 50% in [1.0, max].
+   * For ranges straddling 1.0 (min < 1.0 < max), guarantees exact 50% probability
+   * in [min, 1.0] and 50% in [1.0, max]. For one-sided ranges (e.g. [1.0, 1.5]),
+   * distributes log-uniformly across [min, max].
    */
   function rollMultiplier(rng, min = 0.5, max = 2.0) {
     const u = rng();
-    const raw = u < 0.5
-      ? Math.pow(min, 1 - 2 * u)
-      : Math.pow(max, 2 * u - 1);
+    let raw;
+    if (min < 1.0 && max > 1.0) {
+      raw = u < 0.5
+        ? Math.pow(min, 1 - 2 * u)
+        : Math.pow(max, 2 * u - 1);
+    } else {
+      raw = min === max ? min : min * Math.pow(max / min, u);
+    }
     const rounded = Math.round(raw * 100) / 100;
     return Math.min(max, Math.max(min, rounded));
   }
@@ -338,7 +345,7 @@
       tier,
       classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
       multipliers: {
-        power: rollMultiplier(rng, minMult, maxMult),
+        power: rollMultiplier(rng, isStarter ? 1.0 : minMult, maxMult),
         ferrite: rollMultiplier(rng, minMult, maxMult),
         silicates: rollMultiplier(rng, minMult, maxMult),
         volatiles: rollMultiplier(rng, minMult, maxMult)
@@ -379,6 +386,8 @@
       techTabUnlocked: false,
       milestoneWon: false,
       milestoneWonAt: null,
+      tickAccumulator: 0,
+      tickCount: 0,
       stats: {
         totalFerrite: 340,
         totalSilicates: 0,
@@ -470,7 +479,18 @@
     if (!def || def.powerDrawPerLevel <= 0) return false;
     const level = state.buildings[buildingId] || 0;
     if (level >= def.maxLevel) return false;
-    return derived.powerDemand + def.powerDrawPerLevel > derived.powerSupply + 1e-9;
+    let pendingDraw = 0;
+    const activeBuildings = state.activeBuilds && state.activeBuilds.buildings;
+    if (activeBuildings && typeof activeBuildings === 'object') {
+      for (const bId of Object.keys(activeBuildings)) {
+        if (bId === buildingId) continue;
+        const activeDef = BUILDING_DEFS[bId];
+        if (activeDef && activeDef.powerDrawPerLevel > 0) {
+          pendingDraw += activeDef.powerDrawPerLevel;
+        }
+      }
+    }
+    return derived.powerDemand + pendingDraw + def.powerDrawPerLevel > derived.powerSupply + 1e-9;
   }
 
   function getBuildingCost(state, buildingId) {
@@ -598,9 +618,35 @@
     }
   }
 
+  function completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs) {
+    for (const bId of Object.keys(active.buildings)) {
+      const job = active.buildings[bId];
+      if (job.progress >= job.duration - 1e-9) {
+        state.buildings[bId] = job.targetLevel;
+        delete active.buildings[bId];
+        completedBuildings.push({ id: bId, level: state.buildings[bId] });
+        if (state.buildings.ferrite_miner >= 3) {
+          state.techTabUnlocked = true;
+        }
+      }
+    }
+
+    for (const tId of Object.keys(active.tech)) {
+      const job = active.tech[tId];
+      if (job.progress >= job.duration - 1e-9) {
+        state.tech[tId] = true;
+        state.techTabUnlocked = true;
+        delete active.tech[tId];
+        completedTechs.push({ id: tId });
+      }
+    }
+
+    maybeCompleteMilestone(state, nowMs);
+  }
+
   /**
-   * Advances resources and active build/research timers using sub-steps
-   * whenever a construction or research finishes inside dtSeconds.
+   * Advances build/research timers continuously while executing discrete
+   * 5-second economy ticks via a persistent tickAccumulator (no step-count truncation).
    * Each active build/research gains +1 progress per in-game second.
    */
   function tick(state, dtSeconds, nowMs = Date.now()) {
@@ -609,33 +655,58 @@
     const completedBuildings = [];
     const completedTechs = [];
 
+    state.tickAccumulator = finiteNonNeg(state.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
+    if (state.tickAccumulator >= TICK_INTERVAL_SECONDS - 1e-9) {
+      state.tickAccumulator = 0;
+    }
+    state.tickCount = Math.floor(finiteNonNeg(state.tickCount, 0));
+
     if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
       state.lastTickAt = nowMs;
       return { gained, completedBuildings, completedTechs };
     }
 
     let remaining = dtSeconds;
-    let guard = 0;
 
-    while (remaining > 1e-9 && guard < 100) {
-      guard++;
-      let stepDt = remaining;
+    while (remaining > 1e-9) {
+      completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs);
+
+      const timeToNextTick = TICK_INTERVAL_SECONDS - state.tickAccumulator;
+      let timeToNextCompletion = Infinity;
 
       for (const bId of Object.keys(active.buildings)) {
         const job = active.buildings[bId];
         const left = job.duration - job.progress;
-        if (left < stepDt) stepDt = Math.max(0, left);
+        if (left < timeToNextCompletion) timeToNextCompletion = left;
       }
       for (const tId of Object.keys(active.tech)) {
         const job = active.tech[tId];
         const left = job.duration - job.progress;
-        if (left < stepDt) stepDt = Math.max(0, left);
+        if (left < timeToNextCompletion) timeToNextCompletion = left;
       }
 
-      if (stepDt > 0) {
+      const stepDt = Math.min(remaining, timeToNextTick, timeToNextCompletion);
+      if (stepDt <= 1e-12) break;
+
+      state.stats.playTimeSeconds = (state.stats.playTimeSeconds || 0) + stepDt;
+      for (const bId of Object.keys(active.buildings)) {
+        active.buildings[bId].progress += stepDt;
+      }
+      for (const tId of Object.keys(active.tech)) {
+        active.tech[tId].progress += stepDt;
+      }
+
+      state.tickAccumulator += stepDt;
+      remaining -= stepDt;
+
+      if (state.tickAccumulator >= TICK_INTERVAL_SECONDS - 1e-9) {
+        const nextAcc = Math.max(0, state.tickAccumulator - TICK_INTERVAL_SECONDS);
+        state.tickAccumulator = nextAcc < 1e-9 ? 0 : nextAcc;
+        state.tickCount += 1;
+
         const derived = getDerivedRates(state);
         for (const key of RESOURCE_KEYS) {
-          const delta = derived.rates[key] * stepDt;
+          const delta = derived.ratesPerTick[key];
           if (delta <= 0) continue;
           const before = state.resources[key];
           const after = Math.min(derived.caps[key], before + delta);
@@ -645,36 +716,9 @@
           const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
           state.stats[statKey] = (state.stats[statKey] || 0) + actual;
         }
-        state.stats.playTimeSeconds = (state.stats.playTimeSeconds || 0) + stepDt;
       }
 
-      for (const bId of Object.keys(active.buildings)) {
-        const job = active.buildings[bId];
-        job.progress += stepDt;
-        if (job.progress >= job.duration - 1e-9) {
-          state.buildings[bId] = job.targetLevel;
-          delete active.buildings[bId];
-          completedBuildings.push({ id: bId, level: state.buildings[bId] });
-          if (state.buildings.ferrite_miner >= 3) {
-            state.techTabUnlocked = true;
-          }
-        }
-      }
-
-      for (const tId of Object.keys(active.tech)) {
-        const job = active.tech[tId];
-        job.progress += stepDt;
-        if (job.progress >= job.duration - 1e-9) {
-          state.tech[tId] = true;
-          state.techTabUnlocked = true;
-          delete active.tech[tId];
-          completedTechs.push({ id: tId });
-        }
-      }
-
-      maybeCompleteMilestone(state, nowMs);
-
-      remaining -= stepDt;
+      completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs);
     }
 
     maybeCompleteMilestone(state, nowMs);
@@ -723,6 +767,12 @@
   function readSaveField(map, id) {
     if (map[id] !== undefined) return map[id];
     return id === 'space_elevator' ? map.orbital_beacon : undefined;
+  }
+
+  function isFutureSaveVersion(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    const version = Number(raw.version);
+    return Number.isFinite(version) && version > SAVE_VERSION;
   }
 
   function validateLoadedState(raw, nowMs = Date.now()) {
@@ -811,6 +861,9 @@
     base.milestoneWonAt = raw.milestoneWonAt !== null && raw.milestoneWonAt !== undefined && Number.isFinite(wonAt) && wonAt > 0
       ? wonAt
       : null;
+    const rawAcc = finiteNonNeg(raw.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
+    base.tickAccumulator = rawAcc >= TICK_INTERVAL_SECONDS - 1e-9 ? 0 : rawAcc;
+    base.tickCount = Math.floor(finiteNonNeg(raw.tickCount, 0));
     const rawStats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
     base.stats = {
       totalFerrite: finiteNonNeg(rawStats.totalFerrite, 0),
@@ -862,6 +915,7 @@
     startTechResearch,
     tick,
     simulateOfflineProgress,
+    isFutureSaveVersion,
     validateLoadedState
   };
 

@@ -101,6 +101,8 @@
   let buildingEls = {};
 
   const SAVE_EVERY_TICKS = 20;
+  let saveWriteLocked = false;
+  let marqueeUserPaused = false;
   let lastMarqueeSig = '';
   let lastMarqueeDuration = 0;
   const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -148,6 +150,10 @@
 
   function saveState() {
     if (!state) return;
+    if (saveWriteLocked) {
+      dom.saveStatus.textContent = 'Newer save version detected — autosave paused';
+      return;
+    }
     try {
       localStorage.setItem(Engine.SAVE_KEY, JSON.stringify(state));
       const savedAt = Date.now();
@@ -162,7 +168,12 @@
     try {
       const raw = localStorage.getItem(Engine.SAVE_KEY);
       if (!raw) return null;
-      return Engine.validateLoadedState(JSON.parse(raw), Date.now());
+      const parsed = JSON.parse(raw);
+      if (Engine.isFutureSaveVersion(parsed)) {
+        saveWriteLocked = true;
+        return null;
+      }
+      return Engine.validateLoadedState(parsed, Date.now());
     } catch {
       return null;
     }
@@ -366,7 +377,11 @@
     if (!viewport || !primary || !clone || viewport.clientWidth === 0) return;
 
     if (reducedMotionQuery && reducedMotionQuery.matches) {
+      marqueeUserPaused = false;
       viewport.classList.remove('is-scrolling', 'is-paused');
+      viewport.removeAttribute('tabindex');
+      viewport.removeAttribute('role');
+      viewport.removeAttribute('aria-label');
       viewport.style.removeProperty('--marquee-duration');
       clone.hidden = true;
       clone.innerHTML = '';
@@ -382,7 +397,11 @@
     const shouldScroll = rawContentWidth > viewport.clientWidth + 2;
 
     if (!shouldScroll) {
+      marqueeUserPaused = false;
       viewport.classList.remove('is-scrolling', 'is-paused');
+      viewport.removeAttribute('tabindex');
+      viewport.removeAttribute('role');
+      viewport.removeAttribute('aria-label');
       viewport.style.removeProperty('--marquee-duration');
       clone.hidden = true;
       clone.innerHTML = '';
@@ -408,6 +427,10 @@
     }
 
     viewport.classList.add('is-scrolling');
+    viewport.tabIndex = 0;
+    viewport.setAttribute('role', 'region');
+    viewport.setAttribute('aria-label', 'Planetary resources — click or press Space to pause scrolling');
+    viewport.classList.toggle('is-paused', marqueeUserPaused);
     const MARQUEE_SPEED_PX_PER_SEC = 32;
     const groupWidth = rawContentWidth + 24;
     const duration = Math.max(8.8, Math.round((groupWidth / MARQUEE_SPEED_PX_PER_SEC) * 10) / 10);
@@ -526,6 +549,12 @@
   }
 
   function renderTechPanel() {
+    const hadFocusInside = dom.techPanelContent.contains(document.activeElement);
+    const activeNode = hadFocusInside && document.activeElement && document.activeElement.closest
+      ? document.activeElement.closest('.tech-node[data-tech-id]')
+      : null;
+    const focusedTechId = activeNode ? activeNode.dataset.techId : null;
+
     dom.techPanelContent.innerHTML = '';
 
     const activeTechs = (state.activeBuilds && state.activeBuilds.tech) || {};
@@ -657,6 +686,17 @@
     }
 
     syncPanelTabIndex();
+
+    if (hadFocusInside) {
+      const sameNodeBtn = focusedTechId
+        ? dom.techPanelContent.querySelector(`.tech-node[data-tech-id="${focusedTechId}"] button:not([hidden]):not(:disabled)`)
+        : null;
+      const fallbackBtn = dom.techPanelContent.querySelector('button:not([hidden]):not(:disabled)');
+      const target = sameNodeBtn || fallbackBtn || document.getElementById('panel-tech');
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
   }
 
   function syncPanelTabIndex() {
@@ -838,6 +878,7 @@
   }
 
   function resetGame(customSeed) {
+    saveWriteLocked = false;
     state = Engine.createNewGame(customSeed, Date.now());
     lastFrameAt = state.lastTickAt;
     ticksSinceSave = 0;
@@ -985,11 +1026,28 @@
 
     if (dom.storageResourcesViewport) {
       const vp = dom.storageResourcesViewport;
-      const resumeMarquee = () => vp.classList.remove('is-paused');
-      vp.addEventListener('pointerdown', () => vp.classList.add('is-paused'));
+      const resumeMarquee = () => {
+        if (!marqueeUserPaused) vp.classList.remove('is-paused');
+      };
+      const toggleMarqueePause = () => {
+        if (!vp.classList.contains('is-scrolling')) return;
+        marqueeUserPaused = !marqueeUserPaused;
+        vp.classList.toggle('is-paused', marqueeUserPaused);
+      };
+      vp.addEventListener('pointerdown', () => {
+        if (vp.classList.contains('is-scrolling')) vp.classList.add('is-paused');
+      });
       vp.addEventListener('pointerup', resumeMarquee);
       vp.addEventListener('pointercancel', resumeMarquee);
       vp.addEventListener('pointerleave', resumeMarquee);
+      vp.addEventListener('click', toggleMarqueePause);
+      vp.addEventListener('keydown', (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          if (!vp.classList.contains('is-scrolling')) return;
+          e.preventDefault();
+          toggleMarqueePause();
+        }
+      });
 
       if (window.ResizeObserver) {
         const ro = new ResizeObserver(() => syncStorageMarquee());
