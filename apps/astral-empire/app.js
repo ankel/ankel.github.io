@@ -1,7 +1,7 @@
 /**
  * Astral Empire — Client UI Controller.
  * Row-by-row Planet view, single storage line, parallel build/research progress bars,
- * progressive hiding of locked items, ?unlock_all and ?tick_rate query params.
+ * progressive hiding of locked items, ?unlock_all, ?tick_rate, and ?checkpoint query params (see doc/DEV_MODE.md).
  */
 (function () {
   'use strict';
@@ -20,6 +20,9 @@
   const tickRate = Number.isFinite(rawTickRate) && rawTickRate > 0
     ? Math.max(0.1, Math.min(1000, rawTickRate))
     : 1;
+
+  // ?checkpoint=1 boots into a pre-configured dev checkpoint (overwrites local save)
+  const checkpointId = Engine.parseCheckpointId(params.get('checkpoint'));
 
   const ART_PATHS = {
     solar: 'assets/art/solar.jpg',
@@ -193,6 +196,7 @@
     dom.seedValue.textContent = state.seed;
 
     const badges = [];
+    if (checkpointId !== null) badges.push(Engine.DEV_CHECKPOINTS[checkpointId].label);
     if (isUnlockAll) badges.push('Unlock All');
     if (tickRate !== 1) badges.push(`${tickRate}× Tick`);
     if (badges.length > 0) {
@@ -879,7 +883,9 @@
 
   function resetGame(customSeed) {
     saveWriteLocked = false;
-    state = Engine.createNewGame(customSeed, Date.now());
+    state = checkpointId !== null
+      ? Engine.createCheckpointGame(checkpointId, customSeed, Date.now())
+      : Engine.createNewGame(customSeed, Date.now());
     lastFrameAt = state.lastTickAt;
     ticksSinceSave = 0;
     victoryModalShown = false;
@@ -895,7 +901,8 @@
     selectTab(document.getElementById('tab-planet'));
     updateUI();
     saveState();
-    showToast(`Deployed to ${state.planet.name} (${state.seed})`);
+    const toastSuffix = checkpointId !== null ? ` — ${Engine.DEV_CHECKPOINTS[checkpointId].label}` : '';
+    showToast(`Deployed to ${state.planet.name} (${state.seed})${toastSuffix}`);
   }
 
   function flushPendingTick(now = Date.now()) {
@@ -1091,17 +1098,23 @@
   }
 
   function init() {
-    const loaded = loadState();
     let offlineReport = null;
     let wonOffline = false;
-    if (loaded) {
-      state = loaded;
-      const wasWon = state.milestoneWon;
-      offlineReport = Engine.simulateOfflineProgress(state, Date.now());
-      wonOffline = !wasWon && state.milestoneWon;
-      victoryModalShown = wasWon;
+    if (checkpointId !== null) {
+      saveWriteLocked = false;
+      victoryModalShown = false;
+      state = Engine.createCheckpointGame(checkpointId, '', Date.now());
     } else {
-      state = Engine.createNewGame('', Date.now());
+      const loaded = loadState();
+      if (loaded) {
+        state = loaded;
+        const wasWon = state.milestoneWon;
+        offlineReport = Engine.simulateOfflineProgress(state, Date.now());
+        wonOffline = !wasWon && state.milestoneWon;
+        victoryModalShown = wasWon;
+      } else {
+        state = Engine.createNewGame('', Date.now());
+      }
     }
 
     bindTabs();

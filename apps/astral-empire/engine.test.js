@@ -14,6 +14,7 @@ const {
   BUILDING_DEFS,
   TECH_ORDER,
   TECH_DEFS,
+  DEV_CHECKPOINTS,
   evaluatePolynomial,
   calculatePolynomialCost,
   createRng,
@@ -21,6 +22,10 @@ const {
   rollMultiplier,
   generatePlanet,
   createNewGame,
+  parseCheckpointId,
+  getRequiredSolarLevel,
+  applyCheckpoint,
+  createCheckpointGame,
   getUnifiedStorageCap,
   getStorageCaps,
   getDerivedRates,
@@ -838,5 +843,143 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     assert.equal(isFutureSaveVersion({ version: Infinity }), false);
     assert.equal(isFutureSaveVersion(null), false);
     assert.equal(isFutureSaveVersion('string'), false);
+  });
+});
+
+describe('AstralEngine — Dev Mode Checkpoints', () => {
+  it('parses only registered positive integer checkpoint IDs safely', () => {
+    assert.ok(DEV_CHECKPOINTS[1]);
+    assert.equal(parseCheckpointId('1'), 1);
+    assert.equal(parseCheckpointId(' 1 '), 1);
+    assert.equal(parseCheckpointId(1), 1);
+
+    for (const invalid of [null, undefined, '', '   ', '0', '-1', '1.5', '1abc', '999', '__proto__', 'constructor']) {
+      assert.equal(parseCheckpointId(invalid), null, `Expected null for ${String(invalid)}`);
+    }
+  });
+
+  it('initializes Checkpoint 1 with Lv 3 extractors/storage, all tech unlocked, and Space Elevator immediately buildable', () => {
+    const state = createCheckpointGame(1, 'AE-CHK-1', 5000);
+    assert.ok(state);
+    assert.equal(state.seed, 'AE-CHK-1');
+    assert.equal(state.buildings.ferrite_miner, 3);
+    assert.equal(state.buildings.silicate_extractor, 3);
+    assert.equal(state.buildings.volatile_harvester, 3);
+    assert.equal(state.buildings.storage_depot, 3);
+    assert.equal(state.buildings.space_elevator, 0);
+
+    for (const techId of TECH_ORDER) {
+      assert.equal(state.tech[techId], true, `Expected ${techId} to be unlocked`);
+    }
+    assert.equal(state.techTabUnlocked, true);
+    for (const bId of BUILDING_ORDER) {
+      assert.equal(isBuildingUnlocked(state, bId, false), true, `Expected ${bId} unlocked without unlockAll`);
+    }
+
+    assert.deepEqual(state.activeBuilds, { buildings: {}, tech: {} });
+    assert.equal(state.milestoneWon, false);
+    assert.equal(state.milestoneWonAt, null);
+    assert.equal(state.tickAccumulator, 0);
+    assert.equal(state.tickCount, 0);
+
+    const caps = getStorageCaps(state);
+    const elevatorCost = BUILDING_DEFS.space_elevator.getCost(0);
+    for (const key of RESOURCE_KEYS) {
+      const expected = Math.min(caps[key], elevatorCost[key] || 0);
+      assert.equal(state.resources[key], expected);
+    }
+
+    const derived = getDerivedRates(state);
+    assert.equal(derived.isBrownout, false);
+    assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), false);
+    assert.equal(canUpgradeBuilding(state, 'space_elevator', false), true);
+  });
+
+  it('sizes Solar Array to the exact minimum integer level covering extractors plus Space Elevator', () => {
+    const targetDemand =
+      3 * BUILDING_DEFS.ferrite_miner.powerDrawPerLevel +
+      3 * BUILDING_DEFS.silicate_extractor.powerDrawPerLevel +
+      3 * BUILDING_DEFS.volatile_harvester.powerDrawPerLevel +
+      BUILDING_DEFS.space_elevator.powerDrawPerLevel;
+    const exactFourBoundary = (targetDemand - BASE_POWER_SUPPLY) / (4 * BUILDING_DEFS.solar.baseOutput);
+
+    // Zero/covered deficit requires 0 solar levels
+    const zeroState = createNewGame('AE-SOLAR-ZERO', 1000);
+    assert.equal(getRequiredSolarLevel(zeroState, BASE_POWER_SUPPLY), 0);
+
+    for (const powerMult of [1.0, 1.18, 1.19, 1.5, 0.5, exactFourBoundary]) {
+      const state = createNewGame('AE-SOLAR-MIN', 1000);
+      state.planet.multipliers.power = powerMult;
+      assert.equal(applyCheckpoint(state, 1, 2000), true);
+      assert.equal(
+        wouldUpgradeExceedPower(state, 'space_elevator'),
+        false,
+        `Expected sufficient solar at powerMult=${powerMult} (Lv ${state.buildings.solar})`
+      );
+      if (state.buildings.solar > 0) {
+        state.buildings.solar -= 1;
+        assert.equal(
+          wouldUpgradeExceedPower(state, 'space_elevator'),
+          true,
+          `Expected Lv ${state.buildings.solar} to be insufficient at powerMult=${powerMult}`
+        );
+      }
+    }
+  });
+
+  it('allows immediate Space Elevator build to reach Milestone 1 victory without further upgrades', () => {
+    const start = 10_000;
+    const state = createCheckpointGame(1, 'AE-CHK-WIN', start);
+    const dur = getBuildingDuration(state, 'space_elevator');
+
+    assert.equal(startBuildingUpgrade(state, 'space_elevator', start, false), true);
+    const result = tick(state, dur, start + dur * 1000);
+
+    assert.equal(result.completedBuildings.length, 1);
+    assert.equal(result.completedBuildings[0].id, 'space_elevator');
+    assert.equal(state.buildings.space_elevator, 1);
+    assert.equal(getDerivedRates(state).isBrownout, false);
+    assert.equal(state.milestoneWon, true);
+  });
+
+  it('cleanly overwrites dirty state, round-trips through validateLoadedState, and no-ops on invalid IDs', () => {
+    assert.equal(createCheckpointGame(999, 'AE-BAD', 1000), null);
+
+    const dirty = createNewGame('AE-DIRTY', 1000);
+    dirty.buildings.space_elevator = 1;
+    dirty.buildings.solar = 12;
+    dirty.activeBuilds.buildings.solar = { progress: 15, duration: 60, targetLevel: 13 };
+    dirty.activeBuilds.tech.volatiles = { progress: 30, duration: 1260 };
+    dirty.milestoneWon = true;
+    dirty.milestoneWonAt = 5000;
+    dirty.tickAccumulator = 3;
+    dirty.tickCount = 42;
+    dirty.stats.manualClicks = 7;
+    dirty.stats.playTimeSeconds = 999;
+
+    const snapshot = JSON.stringify(dirty);
+    assert.equal(applyCheckpoint(dirty, 'bad', 2000), false);
+    assert.equal(JSON.stringify(dirty), snapshot);
+
+    assert.equal(applyCheckpoint(dirty, 1, 9000), true);
+    assert.equal(dirty.buildings.space_elevator, 0);
+    assert.deepEqual(dirty.activeBuilds, { buildings: {}, tech: {} });
+    assert.equal(dirty.milestoneWon, false);
+    assert.equal(dirty.milestoneWonAt, null);
+    assert.equal(dirty.tickAccumulator, 0);
+    assert.equal(dirty.tickCount, 0);
+    assert.equal(dirty.stats.manualClicks, 0);
+    assert.equal(dirty.stats.playTimeSeconds, 0);
+    assert.equal(dirty.lastTickAt, 9000);
+
+    const restored = validateLoadedState(JSON.parse(JSON.stringify(dirty)), 9000);
+    assert.ok(restored);
+    assert.equal(restored.buildings.ferrite_miner, 3);
+    assert.equal(restored.buildings.silicate_extractor, 3);
+    assert.equal(restored.buildings.volatile_harvester, 3);
+    assert.equal(restored.buildings.storage_depot, 3);
+    assert.equal(restored.buildings.solar, dirty.buildings.solar);
+    assert.deepEqual(restored.resources, dirty.resources);
+    assert.deepEqual(restored.tech, dirty.tech);
   });
 });
