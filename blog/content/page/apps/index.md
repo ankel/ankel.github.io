@@ -18,5 +18,7 @@ Here are some simple apps hosted on this site.
 
 * [Password generator](https://ankel.github.io/apps/pw-gen/) generates cryptographically secure passwords locally in your browser.
 
+* [Astral Empire](https://ankel.github.io/apps/astral-empire/) is a seeded 4X space idle game starting on a Tier-1 rocky planet.
+
 * [Oakville Marina Snow Globe](https://ankel.github.io/apps/oakville-snow-globe/) is an interactive 3D Christmas snow globe of Oakville Harbour on frozen Lake Ontario with falling snow and festive waterfront lights.
 

@@ -1,0 +1,60 @@
+name: Build and deploy Astral Empire app.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/astral-empire/**'
+      - '.github/workflows/**astral-empire**'
+  workflow_dispatch:  # Allow manual trigger
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/astral-empire
+    concurrency:
+      group: deploy-pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test engine.test.js
+
+      - name: Stamp commit SHA in footer
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const sha = (process.env.COMMIT_SHA || "").trim().slice(0, 7);
+            if (!/^[0-9a-f]{7}$/i.test(sha)) {
+              throw new Error(`Invalid COMMIT_SHA: "${process.env.COMMIT_SHA}"`);
+            }
+            const html = fs.readFileSync("index.html", "utf8");
+            if (!html.includes("__COMMIT_SHA__")) {
+              throw new Error("Expected __COMMIT_SHA__ placeholder in index.html");
+            }
+            fs.writeFileSync("index.html", html.replaceAll("__COMMIT_SHA__", sha), "utf8");
+            console.log(`Stamped commit SHA ${sha} into apps/astral-empire/index.html`);
+          '
+
+      - name: Deploy
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./apps/astral-empire
+          destination_dir: apps/astral-empire
+          exclude_assets: '.github,**/*.test.js,**/*.spec.js,**/*.test.mjs,**/*.spec.mjs,**/tests/**,doc,doc/**,**/doc/**,README.md,AGENTS.md,.DS_Store,serve.sh'
+          commit_message: "deploy astral-empire from: ${{ github.event.head_commit.message }}"
