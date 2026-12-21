@@ -8,7 +8,7 @@
 ## 1. Strategic Context, Unlock Chain & Multi-System Scope
 
 - **First 2 Solar Systems Are Tier-1:** Players progress through **two full solar systems of Tier-1 worlds** (`Ferrite`, `Silicates`, `Volatiles`, plus `Power`) before expanding to Tier-2 exotic solar systems. By the time players reach Tier-2 worlds, they already operate a mature orbital logistics network able to ship large volumes of `Fer`, `Sil`, and `Vol`.
-- **Starter Planet Power Guarantee (`Orbit a`):** The starter homeworld forces `multipliers.power` into **`[1.00, 1.50]` (`>= 100%`)**, while `ferrite`, `silicates`, and `volatiles` keep `[0.90, 1.50]`. This guarantees `Solar Array Lv 5` (`78+ MW`) covers end-of-Milestone-1 demand (`74 MW`).
+- **Starter Planet Yield Guarantee (`Orbit a`):** All starter homeworld yields (`power`, `ferrite`, `silicates`, and `volatiles`) roll smoothly log-uniformly in **`[1.00, 1.50]` (`100%–150%`)**. This prevents sluggish openings and guarantees `Solar Array Lv 5` (`78+ MW`) covers end-of-Milestone-1 demand (`74 MW`).
 - **Colony Worlds (`Orbits b–e`):** Each solar system supports up to 5 planets (`a`–`e`). Newly colonized planets roll standard `[0.50, 2.00]` log-uniform multipliers across all resources including Power.
 - **3-Character Resource Short Names:** `Fer` (`Ferrite`), `Sil` (`Silicates`), `Vol` (`Volatiles`), and `Pow` (`Power`). Zero prefix collisions exist across Tier 1 or planned Tier 2–4 resources in [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md) (`Tun`, `Rar`, `Hyd`, `Cry`, `Sup`, `Xen`, `Ant`, `Neu`, `Dar`).
 
