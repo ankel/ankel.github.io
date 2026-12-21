@@ -7,9 +7,9 @@ Start from a Colony Lander on a procedurally generated **Tier-1 rocky world** an
 
 ### Features
 - **Static Deep-Space Starfield**: Crisp HiDPI cross-flare star canvas adapted from `apps/sleep-sound` (renders once on load/resize for 0% idle GPU usage), paired with dark glassmorphism cards.
-- **Deterministic Seeded Planets**: Every colony rolls a shareable `AE-XXXX-XXXX` seed driving planet naming and independent resource multipliers:
-  - **Starter Tier-1 Planet**: bounded to `100%–150%` (smooth log-uniform roll) to prevent sluggish openings.
-  - **Standard Surveyed Worlds (Tier 2+)**: smooth log-uniform `50%–200%` (`2^(2u - 1)`).
+- **Deterministic Seeded Solar Systems**: Every colony rolls a shareable `AE-XXXX-XXXX` seed driving deterministic galaxy/system generation (keyed per `(seed, systemIndex)` for future multi-system galaxies):
+  - **Starter Tier-1 Homeworld (`Orbit a`)**: preset to `120%` (`1.2`) across `Power`, `Ferrite`, `Silicates`, and `Volatiles` for consistent Milestone 1 pacing.
+  - **Solar System Planets (`6–7` per system, `Orbits a–f/g`)**: each rolled planet draws a `[3.0, 4.0]` resource budget (with a `0.5` floor inside the budget), rolls integer weights `1–100` squared for `Ferrite`/`Silicates`/`Volatiles` (`50%–300%`), rolls `Power` independently log-uniform `50%–200%`, and enforces a `>= 4.0` system-wide floor per resource (see [PLANET_TIERS_AND_ECONOMY.md](doc/PLANET_TIERS_AND_ECONOMY.md)).
 - **Universal Power Grid**: Sticky `demand/capacity` MW bar (stacks above resources on mobile) across all tiers. Exceeding supply triggers proportional **brownout throttling** (`Supply / Demand`) instead of hard-locking production; building rows show a yellow power warning when an upgrade would exceed capacity, and a completed Space Elevator displays `LOW POWER` / `Needs 100% Grid` under brownout.
 - **Linear Technology Tree**: First research unlocks at `Ferrite Miner Lv 3` (locked nodes remain hidden behind a prerequisite hint):
   - `Ferrite Miner Lv 3` → **Silicate Extraction & Depot Logistics** (`Silicate Extractor`, `Storage Depot`)

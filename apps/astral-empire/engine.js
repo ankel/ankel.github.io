@@ -21,7 +21,19 @@
     'Astra', 'Nereid', 'Caelum', 'Tharsis', 'Borealis', 'Zenith'
   ];
 
-  const PLANET_ORBITS = ['a', 'b', 'c', 'd', 'e'];
+  const PLANET_ORBITS = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+
+  const STARTER_PLANET_MULTIPLIER = 1.2;
+  const SYSTEM_MIN_PLANETS = 6;
+  const SYSTEM_MAX_PLANETS = 7;
+  const PLANET_BUDGET_MIN = 3.0;
+  const PLANET_BUDGET_MAX = 4.0;
+  const PLANET_MIN_RESOURCE_RATE = 0.5;
+  const PLANET_WEIGHT_MIN = 1;
+  const PLANET_WEIGHT_MAX = 100;
+  const SYSTEM_MIN_RESOURCE_TOTAL = 4.0;
+  const POWER_MULTIPLIER_MIN = 0.5;
+  const POWER_MULTIPLIER_MAX = 2.0;
 
   const RESOURCE_KEYS = ['ferrite', 'silicates', 'volatiles'];
 
@@ -287,6 +299,12 @@
     return mulberry32(seedFn());
   }
 
+  function createSystemRng(seedString, systemIndex = 0) {
+    const normalized = normalizeSeed(seedString);
+    const idx = Math.max(0, Math.floor(Number(systemIndex) || 0));
+    return createRng(`${normalized}:SYS:${idx}`);
+  }
+
   function normalizeSeed(seedString) {
     if (typeof seedString !== 'string') return '';
     return seedString.trim().toUpperCase().slice(0, 32);
@@ -333,42 +351,178 @@
     return Math.min(max, Math.max(min, rounded));
   }
 
-  function generatePlanet(seedString, options = {}) {
-    const isStarter = options.isStarter !== undefined ? Boolean(options.isStarter) : true;
-    const tier = options.tier || 1;
-    const rng = createRng(seedString);
-
+  function rollStarName(rng) {
     const prefix = PLANET_PREFIXES[Math.floor(rng() * PLANET_PREFIXES.length)];
     const number = 1 + Math.floor(rng() * 89);
+    return `${prefix}-${number}`;
+  }
+
+  function createStarterMultipliers() {
+    return {
+      power: STARTER_PLANET_MULTIPLIER,
+      ferrite: STARTER_PLANET_MULTIPLIER,
+      silicates: STARTER_PLANET_MULTIPLIER,
+      volatiles: STARTER_PLANET_MULTIPLIER
+    };
+  }
+
+  /**
+   * Rolls planet multipliers with a [3.0, 4.0] resource budget where the 0.50 floor
+   * sits inside the budget. Weights are squared integers in [1, 100]. Solar power
+   * rolls independently log-uniform in [0.50, 2.00].
+   */
+  function rollPlanetMultipliers(rng, resourceKeys = RESOURCE_KEYS) {
+    const keys = Array.isArray(resourceKeys) && resourceKeys.length > 0 ? resourceKeys : RESOURCE_KEYS;
+    const budget = PLANET_BUDGET_MIN + rng() * (PLANET_BUDGET_MAX - PLANET_BUDGET_MIN);
+    const distributable = Math.max(0, budget - keys.length * PLANET_MIN_RESOURCE_RATE);
+    const weightSpan = PLANET_WEIGHT_MAX - PLANET_WEIGHT_MIN + 1;
+    const weights = [];
+    let weightSum = 0;
+
+    for (let i = 0; i < keys.length; i++) {
+      const raw = PLANET_WEIGHT_MIN + Math.floor(rng() * weightSpan);
+      const sq = raw * raw;
+      weights.push(sq);
+      weightSum += sq;
+    }
+
+    const multipliers = {
+      power: rollMultiplier(rng, POWER_MULTIPLIER_MIN, POWER_MULTIPLIER_MAX)
+    };
+    for (let i = 0; i < keys.length; i++) {
+      const rawRate = PLANET_MIN_RESOURCE_RATE + distributable * (weights[i] / weightSum);
+      multipliers[keys[i]] = Math.max(PLANET_MIN_RESOURCE_RATE, Math.round(rawRate * 100) / 100);
+    }
+    return multipliers;
+  }
+
+  /**
+   * Ensures each resource sums to at least minTotal across all planets in a system
+   * (including starter Orbit a and 7-planet non-starter systems). Deficits are added
+   * to the highest-rate planet using integer hundredths to avoid floating-point drift.
+   */
+  function enforceSystemResourceMinimums(planets, resourceKeys = RESOURCE_KEYS, minTotal = SYSTEM_MIN_RESOURCE_TOTAL) {
+    if (!Array.isArray(planets) || planets.length === 0) return planets;
+    const keys = Array.isArray(resourceKeys) && resourceKeys.length > 0 ? resourceKeys : RESOURCE_KEYS;
+    const targetCents = Math.round(minTotal * 100);
+
+    for (const key of keys) {
+      let totalCents = 0;
+      let bestIdx = 0;
+      let bestCents = -1;
+      for (let i = 0; i < planets.length; i++) {
+        const mults = planets[i] && planets[i].multipliers;
+        const c = Math.round(finiteNonNeg(mults && mults[key], 0) * 100);
+        totalCents += c;
+        if (c > bestCents) {
+          bestCents = c;
+          bestIdx = i;
+        }
+      }
+      if (totalCents < targetCents && planets[bestIdx] && planets[bestIdx].multipliers) {
+        planets[bestIdx].multipliers[key] = (bestCents + (targetCents - totalCents)) / 100;
+      }
+    }
+    return planets;
+  }
+
+  function generatePlanet(seedString, options = {}) {
+    const isStarter = options.isStarter !== undefined ? Boolean(options.isStarter) : true;
+    const tier = Number.isFinite(Number(options.tier)) && Number(options.tier) >= 1
+      ? Math.floor(Number(options.tier))
+      : 1;
+    const rng = isStarter ? createSystemRng(seedString, 0) : createRng(seedString);
+
+    const starName = typeof options.starName === 'string' && options.starName.trim()
+      ? options.starName.trim()
+      : rollStarName(rng);
     const orbit = typeof options.orbit === 'string' && options.orbit.trim()
       ? options.orbit.trim()
       : (isStarter
         ? PLANET_ORBITS[0]
         : PLANET_ORBITS[1 + Math.floor(rng() * (PLANET_ORBITS.length - 1))]);
-    const minMult = isStarter ? 1.0 : 0.5;
-    const maxMult = isStarter ? 1.5 : 2.0;
 
     return {
-      name: `${prefix}-${number}${orbit}`,
+      orbit,
+      name: `${starName}${orbit}`,
       tier,
       classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
-      multipliers: {
-        power: rollMultiplier(rng, minMult, maxMult),
-        ferrite: rollMultiplier(rng, minMult, maxMult),
-        silicates: rollMultiplier(rng, minMult, maxMult),
-        volatiles: rollMultiplier(rng, minMult, maxMult)
-      }
+      isStarter,
+      multipliers: isStarter ? createStarterMultipliers() : rollPlanetMultipliers(rng, RESOURCE_KEYS)
+    };
+  }
+
+  function generateSolarSystem(seedString, systemIndex = 0, options = {}) {
+    const idx = Math.max(0, Math.floor(Number(systemIndex) || 0));
+    const isStarter = options.isStarter !== undefined ? Boolean(options.isStarter) : idx === 0;
+    const tier = Number.isFinite(Number(options.tier)) && Number(options.tier) >= 1
+      ? Math.floor(Number(options.tier))
+      : 1;
+    const rng = createSystemRng(seedString, idx);
+
+    const starName = typeof options.name === 'string' && options.name.trim()
+      ? options.name.trim()
+      : rollStarName(rng);
+    const planetCount = options.planetCount !== undefined
+      ? Math.max(1, Math.min(PLANET_ORBITS.length, Math.floor(Number(options.planetCount) || SYSTEM_MIN_PLANETS)))
+      : SYSTEM_MIN_PLANETS + Math.floor(rng() * (SYSTEM_MAX_PLANETS - SYSTEM_MIN_PLANETS + 1));
+
+    const planets = [];
+    for (let i = 0; i < planetCount; i++) {
+      const orbit = PLANET_ORBITS[i];
+      const isPresetHomeworld = isStarter && i === 0;
+      planets.push({
+        id: `sys-${idx}-${orbit}`,
+        orbit,
+        name: `${starName}${orbit}`,
+        tier,
+        classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
+        isStarter: isPresetHomeworld,
+        multipliers: isPresetHomeworld ? createStarterMultipliers() : rollPlanetMultipliers(rng, RESOURCE_KEYS)
+      });
+    }
+
+    enforceSystemResourceMinimums(planets, RESOURCE_KEYS, SYSTEM_MIN_RESOURCE_TOTAL);
+
+    return {
+      id: `sys-${idx}`,
+      index: idx,
+      name: starName,
+      tier,
+      isStarter,
+      planets
+    };
+  }
+
+  function generateGalaxy(seedString, options = {}) {
+    const rawCount = Number(options.systemCount);
+    const systemCount = Number.isFinite(rawCount) && rawCount >= 1 ? Math.floor(rawCount) : 1;
+    const systems = [];
+    for (let i = 0; i < systemCount; i++) {
+      systems.push(generateSolarSystem(seedString, i, { isStarter: i === 0, tier: 1 }));
+    }
+    return {
+      seed: normalizeSeed(seedString),
+      systems
     };
   }
 
   function createNewGame(customSeed, nowMs = Date.now()) {
     const cleaned = normalizeSeed(customSeed);
     const seed = cleaned.length > 0 ? cleaned : generateRandomSeed();
+    const galaxy = generateGalaxy(seed, { systemCount: 1 });
+    const homeworld = galaxy.systems[0].planets[0];
 
     return {
       version: SAVE_VERSION,
       seed,
-      planet: generatePlanet(seed, { isStarter: true, tier: 1 }),
+      planet: {
+        name: homeworld.name,
+        tier: homeworld.tier,
+        classification: homeworld.classification,
+        multipliers: { ...homeworld.multipliers }
+      },
+      galaxy,
       resources: {
         ferrite: 340,
         silicates: 0,
@@ -857,6 +1011,76 @@
     return Number.isFinite(version) && version > SAVE_VERSION;
   }
 
+  function sanitizeGalaxy(rawGalaxy, fallbackGalaxy, loadedPlanet) {
+    if (rawGalaxy && typeof rawGalaxy === 'object' && Array.isArray(rawGalaxy.systems) && rawGalaxy.systems.length > 0) {
+      const sanitizedSystems = [];
+      for (let sIdx = 0; sIdx < rawGalaxy.systems.length; sIdx++) {
+        const rawSys = rawGalaxy.systems[sIdx];
+        if (!rawSys || typeof rawSys !== 'object' || !Array.isArray(rawSys.planets) || rawSys.planets.length === 0) {
+          continue;
+        }
+        const sysIndexVal = Number(rawSys.index);
+        const index = Number.isFinite(sysIndexVal) && sysIndexVal >= 0 ? Math.floor(sysIndexVal) : sIdx;
+        const sysTierVal = Number(rawSys.tier);
+        const sysTier = Number.isFinite(sysTierVal) && sysTierVal >= 1 ? Math.floor(sysTierVal) : 1;
+        const sysName = String(rawSys.name || fallbackGalaxy.systems[0].name);
+        const sysIsStarter = Boolean(rawSys.isStarter);
+        const planets = [];
+        for (let pIdx = 0; pIdx < rawSys.planets.length; pIdx++) {
+          const rawP = rawSys.planets[pIdx];
+          if (!rawP || typeof rawP !== 'object' || !rawP.multipliers || typeof rawP.multipliers !== 'object') {
+            continue;
+          }
+          const orbit = typeof rawP.orbit === 'string' && rawP.orbit.trim()
+            ? rawP.orbit.trim()
+            : (PLANET_ORBITS[pIdx] || String(pIdx));
+          const pTierVal = Number(rawP.tier);
+          const pTier = Number.isFinite(pTierVal) && pTierVal >= 1 ? Math.floor(pTierVal) : sysTier;
+          planets.push({
+            id: String(rawP.id || `sys-${index}-${orbit}`),
+            orbit,
+            name: String(rawP.name || `${sysName}${orbit}`),
+            tier: pTier,
+            classification: String(rawP.classification || (pTier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${pTier} World`)),
+            isStarter: Boolean(rawP.isStarter),
+            multipliers: {
+              power: finiteMultiplier(rawP.multipliers.power, 1),
+              ferrite: finiteMultiplier(rawP.multipliers.ferrite, 1),
+              silicates: finiteMultiplier(rawP.multipliers.silicates, 1),
+              volatiles: finiteMultiplier(rawP.multipliers.volatiles, 1)
+            }
+          });
+        }
+        if (planets.length > 0) {
+          sanitizedSystems.push({
+            id: String(rawSys.id || `sys-${index}`),
+            index,
+            name: sysName,
+            tier: sysTier,
+            isStarter: sysIsStarter,
+            planets
+          });
+        }
+      }
+      if (sanitizedSystems.length > 0) {
+        return {
+          seed: fallbackGalaxy.seed,
+          systems: sanitizedSystems
+        };
+      }
+    }
+
+    // Legacy v1 saves without galaxy: keep generated system and sync homeworld to loaded planet
+    if (fallbackGalaxy && fallbackGalaxy.systems && fallbackGalaxy.systems[0] && fallbackGalaxy.systems[0].planets[0]) {
+      const hw = fallbackGalaxy.systems[0].planets[0];
+      hw.name = loadedPlanet.name;
+      hw.tier = loadedPlanet.tier;
+      hw.classification = loadedPlanet.classification;
+      hw.multipliers = { ...loadedPlanet.multipliers };
+    }
+    return fallbackGalaxy;
+  }
+
   function validateLoadedState(raw, nowMs = Date.now()) {
     if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) {
       return null;
@@ -885,6 +1109,7 @@
         volatiles: finiteMultiplier(raw.planet.multipliers.volatiles, 1)
       }
     };
+    base.galaxy = sanitizeGalaxy(raw.galaxy, base.galaxy, base.planet);
     for (const key of RESOURCE_KEYS) {
       base.resources[key] = finiteNonNeg(raw.resources[key], 0);
     }
@@ -967,6 +1192,16 @@
     TICK_INTERVAL_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
+    PLANET_ORBITS,
+    STARTER_PLANET_MULTIPLIER,
+    SYSTEM_MIN_PLANETS,
+    SYSTEM_MAX_PLANETS,
+    PLANET_BUDGET_MIN,
+    PLANET_BUDGET_MAX,
+    PLANET_MIN_RESOURCE_RATE,
+    PLANET_WEIGHT_MIN,
+    PLANET_WEIGHT_MAX,
+    SYSTEM_MIN_RESOURCE_TOTAL,
     RESOURCE_KEYS,
     BUILDING_ORDER,
     DEFAULT_SCALING_COEFFS,
@@ -979,10 +1214,15 @@
     evaluatePolynomial,
     calculatePolynomialCost,
     createRng,
+    createSystemRng,
     normalizeSeed,
     generateRandomSeed,
     rollMultiplier,
+    rollPlanetMultipliers,
+    enforceSystemResourceMinimums,
     generatePlanet,
+    generateSolarSystem,
+    generateGalaxy,
     createNewGame,
     parseCheckpointId,
     getRequiredSolarLevel,

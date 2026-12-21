@@ -8,6 +8,14 @@ const {
   TICK_INTERVAL_SECONDS,
   BASE_FERRITE_TRICKLE,
   BASE_STORAGE_CAP,
+  PLANET_ORBITS,
+  STARTER_PLANET_MULTIPLIER,
+  SYSTEM_MIN_PLANETS,
+  SYSTEM_MAX_PLANETS,
+  PLANET_BUDGET_MIN,
+  PLANET_BUDGET_MAX,
+  PLANET_MIN_RESOURCE_RATE,
+  SYSTEM_MIN_RESOURCE_TOTAL,
   RESOURCE_KEYS,
   BUILDING_ORDER,
   BUILDING_SCALING_COEFFS,
@@ -18,9 +26,14 @@ const {
   evaluatePolynomial,
   calculatePolynomialCost,
   createRng,
+  createSystemRng,
   generateRandomSeed,
   rollMultiplier,
+  rollPlanetMultipliers,
+  enforceSystemResourceMinimums,
   generatePlanet,
+  generateSolarSystem,
+  generateGalaxy,
   createNewGame,
   parseCheckpointId,
   getRequiredSolarLevel,
@@ -86,38 +99,43 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     assert.ok(belowRatio > 0.45 && belowRatio < 0.55, `Expected ~50% below 1.00, got ${(belowRatio * 100).toFixed(1)}%`);
   });
 
-  it('always names starter planets ending with a and supports b-e or explicit orbit for future planets', () => {
+  it('always names starter planets ending with a and supports b-g or explicit orbit for future planets', () => {
+    const nonStarterOrbits = new Set(PLANET_ORBITS.slice(1));
     for (let i = 0; i < 20; i++) {
       const p = generatePlanet(`AE-ORBIT-STARTER-${i}`, { isStarter: true });
       assert.match(p.name, /-\d+a$/, `Expected starter planet ending in 'a', got ${p.name}`);
+      assert.equal(p.orbit, 'a');
     }
     const explicit = generatePlanet('AE-ORBIT-EXPLICIT', { isStarter: false, orbit: 'b' });
     assert.match(explicit.name, /-\d+b$/);
-    for (let i = 0; i < 20; i++) {
+    assert.equal(explicit.orbit, 'b');
+    for (let i = 0; i < 40; i++) {
       const p = generatePlanet(`AE-ORBIT-FUTURE-${i}`, { isStarter: false });
-      assert.match(p.name, /-\d+[b-e]$/, `Expected future planet ending in b-e, got ${p.name}`);
+      assert.ok(nonStarterOrbits.has(p.orbit), `Unexpected non-starter orbit: ${p.orbit}`);
+      assert.ok(p.name.endsWith(p.orbit), `Expected ${p.name} to end in ${p.orbit}`);
     }
   });
 
-  it('clamps all starter planet yields to [1.00, 1.50] without spiking at 1.00', () => {
+  it('presets starter homeworld yields to 1.2 and rolls non-starter planets inside the [3.0, 4.0] budget', () => {
     const keys = ['power', ...RESOURCE_KEYS];
-    const atOne = Object.fromEntries(keys.map((k) => [k, 0]));
-    const belowMid = Object.fromEntries(keys.map((k) => [k, 0]));
-    const total = 100;
-
-    for (let i = 0; i < total; i++) {
-      const p = generatePlanet(`AE-STARTER-ALL-${i}`, { isStarter: true });
+    for (let i = 0; i < 25; i++) {
+      const starter = generatePlanet(`AE-STARTER-PRESET-${i}`, { isStarter: true });
       for (const key of keys) {
-        const m = p.multipliers[key];
-        assert.ok(m >= 1.0 && m <= 1.5, `Starter ${key} out of bounds: ${m}`);
-        if (m === 1.0) atOne[key]++;
-        if (m < 1.2) belowMid[key]++;
+        assert.equal(starter.multipliers[key], STARTER_PLANET_MULTIPLIER, `Expected ${key} === ${STARTER_PLANET_MULTIPLIER}`);
       }
-    }
 
-    for (const key of keys) {
-      assert.ok(atOne[key] < total * 0.1, `Expected smooth [1.00, 1.50] for ${key}, saw ${atOne[key]}/${total} at 1.00`);
-      assert.ok(belowMid[key] > total * 0.25 && belowMid[key] < total * 0.75, `Expected spread across [1.00, 1.50] for ${key}, got ${belowMid[key]}/${total} < 1.2`);
+      const colony = generatePlanet(`AE-COLONY-${i}`, { isStarter: false });
+      assert.ok(colony.multipliers.power >= 0.5 && colony.multipliers.power <= 2.0);
+      let sum = 0;
+      for (const res of RESOURCE_KEYS) {
+        const val = colony.multipliers[res];
+        assert.ok(val >= PLANET_MIN_RESOURCE_RATE, `Colony ${res} below floor: ${val}`);
+        sum += val;
+      }
+      assert.ok(
+        sum >= PLANET_BUDGET_MIN - 0.02 && sum <= PLANET_BUDGET_MAX + 0.02,
+        `Colony resource sum ${sum.toFixed(2)} outside [${PLANET_BUDGET_MIN}, ${PLANET_BUDGET_MAX}] ± 0.02`
+      );
     }
   });
 });
@@ -981,5 +999,178 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
     assert.equal(restored.buildings.solar, dirty.buildings.solar);
     assert.deepEqual(restored.resources, dirty.resources);
     assert.deepEqual(restored.tech, dirty.tech);
+  });
+});
+
+describe('AstralEngine — Solar System & Galaxy Rolling', () => {
+  it('generates deterministic galaxies isolated per (seed, systemIndex)', () => {
+    const g1 = generateGalaxy('AE-GAL-2026', { systemCount: 1 });
+    const g1Lower = generateGalaxy('ae-gal-2026', { systemCount: 1 });
+    assert.deepEqual(g1, g1Lower);
+
+    // Expanding galaxy to 3 systems must not alter System 0
+    const g3 = generateGalaxy('AE-GAL-2026', { systemCount: 3 });
+    assert.equal(g3.systems.length, 3);
+    assert.deepEqual(g3.systems[0], g1.systems[0]);
+    assert.equal(g3.systems[0].isStarter, true);
+    assert.equal(g3.systems[1].isStarter, false);
+    assert.equal(g3.systems[2].isStarter, false);
+    assert.notDeepEqual(g3.systems[1].planets, g3.systems[2].planets);
+    assert.notEqual(createSystemRng('AE-GAL-2026', 0)(), createSystemRng('AE-GAL-2026', 1)());
+  });
+
+  it('generates 6-7 named planets per system with specialized rolled budgets, independent power, and >= 4.0 totals', () => {
+    const starterCounts = new Set();
+    const nonStarterCounts = new Set();
+    let sawLowResource = false;
+    let sawHighResource = false;
+    let powerBelowOne = 0;
+    let powerTotal = 0;
+
+    for (let i = 0; i < 200; i++) {
+      const starterSys = generateSolarSystem(`AE-SYS-START-${i}`, 0, { isStarter: true });
+      starterCounts.add(starterSys.planets.length);
+      assert.ok(starterSys.planets.length >= SYSTEM_MIN_PLANETS && starterSys.planets.length <= SYSTEM_MAX_PLANETS);
+
+      starterSys.planets.forEach((p, idx) => {
+        const expectedOrbit = PLANET_ORBITS[idx];
+        assert.equal(p.orbit, expectedOrbit);
+        assert.equal(p.name, `${starterSys.name}${expectedOrbit}`);
+      });
+
+      const home = starterSys.planets[0];
+      assert.equal(home.isStarter, true);
+      assert.equal(home.multipliers.power, STARTER_PLANET_MULTIPLIER);
+      for (const res of RESOURCE_KEYS) {
+        if (starterSys.planets.length === SYSTEM_MAX_PLANETS) {
+          assert.equal(home.multipliers[res], STARTER_PLANET_MULTIPLIER);
+        } else {
+          // Rare 6-planet starter systems (< 4.0 floor) may boost Orbit a above 1.2
+          assert.ok(home.multipliers[res] >= STARTER_PLANET_MULTIPLIER);
+        }
+      }
+
+      for (const res of RESOURCE_KEYS) {
+        const sum = starterSys.planets.reduce((acc, p) => acc + p.multipliers[res], 0);
+        assert.ok(sum >= SYSTEM_MIN_RESOURCE_TOTAL - 1e-9, `Starter ${res} sum ${sum} < ${SYSTEM_MIN_RESOURCE_TOTAL}`);
+      }
+
+      const otherSys = generateSolarSystem(`AE-SYS-OUTER-${i}`, 1, { isStarter: false });
+      nonStarterCounts.add(otherSys.planets.length);
+      assert.ok(otherSys.planets.length >= SYSTEM_MIN_PLANETS && otherSys.planets.length <= SYSTEM_MAX_PLANETS);
+      assert.equal(otherSys.planets[0].isStarter, false);
+
+      for (const res of RESOURCE_KEYS) {
+        const sum = otherSys.planets.reduce((acc, p) => acc + p.multipliers[res], 0);
+        assert.ok(sum >= SYSTEM_MIN_RESOURCE_TOTAL - 1e-9, `Outer ${res} sum ${sum} < ${SYSTEM_MIN_RESOURCE_TOTAL}`);
+      }
+    }
+
+    assert.ok(starterCounts.has(6) && starterCounts.has(7), 'Expected both 6- and 7-planet starter systems');
+    assert.ok(nonStarterCounts.has(6) && nonStarterCounts.has(7), 'Expected both 6- and 7-planet non-starter systems');
+
+    const rollRng = createRng('AE-ROLL-DIST');
+    for (let i = 0; i < 600; i++) {
+      const m = rollPlanetMultipliers(rollRng, RESOURCE_KEYS);
+      assert.ok(m.power >= 0.5 && m.power <= 2.0);
+      if (m.power < 1.0) powerBelowOne++;
+      powerTotal++;
+
+      let sum = 0;
+      for (const res of RESOURCE_KEYS) {
+        assert.ok(m[res] >= PLANET_MIN_RESOURCE_RATE && m[res] <= 3.0, `Unexpected ${res}: ${m[res]}`);
+        if (m[res] <= 0.65) sawLowResource = true;
+        if (m[res] >= 2.0) sawHighResource = true;
+        sum += m[res];
+      }
+      assert.ok(sum >= PLANET_BUDGET_MIN - 0.02 && sum <= PLANET_BUDGET_MAX + 0.02, `Unexpected sum: ${sum}`);
+    }
+
+    assert.ok(sawLowResource && sawHighResource, 'Expected squared weights to produce specialized low and high rolls');
+    const powerBelowRatio = powerBelowOne / powerTotal;
+    assert.ok(powerBelowRatio > 0.42 && powerBelowRatio < 0.58, `Expected balanced power roll, got ${(powerBelowRatio * 100).toFixed(1)}%`);
+  });
+
+  it('enforces the >= 4.00 system floor on both 6-planet starter and 7-planet non-starter systems without altering healthy totals', () => {
+    // 6-planet starter system: volatiles sum = 1.2 + 5 * 0.5 = 3.70 -> Orbit a boosted to 1.50
+    const starter6 = [
+      { multipliers: { power: 1.2, ferrite: 1.2, silicates: 1.2, volatiles: 1.2 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 0.5 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 0.5 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 0.5 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 0.5 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 0.5 } }
+    ];
+    enforceSystemResourceMinimums(starter6, RESOURCE_KEYS, 4.0);
+    assert.equal(starter6[0].multipliers.volatiles, 1.5);
+    assert.equal(starter6[0].multipliers.ferrite, 1.2);
+    assert.equal(starter6[0].multipliers.silicates, 1.2);
+    const vSum6 = starter6.reduce((acc, p) => acc + Math.round(p.multipliers.volatiles * 100), 0);
+    assert.equal(vSum6, 400);
+
+    // 7-planet non-starter system: silicates sum = 0.62 + 6 * 0.50 = 3.62 -> highest planet boosted to 1.00
+    const outer7 = [
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.62, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } },
+      { multipliers: { power: 1.0, ferrite: 1.0, silicates: 0.5, volatiles: 1.0 } }
+    ];
+    enforceSystemResourceMinimums(outer7, RESOURCE_KEYS, 4.0);
+    assert.equal(outer7[2].multipliers.silicates, 1.0);
+    const sSum7 = outer7.reduce((acc, p) => acc + Math.round(p.multipliers.silicates * 100), 0);
+    assert.equal(sSum7, 400);
+
+    // Already >= 4.0: must not mutate any multiplier
+    const healthySnapshot = JSON.stringify(outer7);
+    enforceSystemResourceMinimums(outer7, RESOURCE_KEYS, 4.0);
+    assert.equal(JSON.stringify(outer7), healthySnapshot);
+  });
+
+  it('round-trips galaxy state, migrates legacy v1 saves without galaxy, and sanitizes hostile galaxy payloads', () => {
+    const fresh = createNewGame('AE-GAL-SAVE', 5000);
+    assert.ok(fresh.galaxy && Array.isArray(fresh.galaxy.systems));
+    assert.equal(fresh.galaxy.systems.length, 1);
+    assert.equal(fresh.planet.name, fresh.galaxy.systems[0].planets[0].name);
+    assert.deepEqual(fresh.planet.multipliers, fresh.galaxy.systems[0].planets[0].multipliers);
+
+    const roundTripped = validateLoadedState(JSON.parse(JSON.stringify(fresh)), 5000);
+    assert.ok(roundTripped);
+    assert.deepEqual(roundTripped.galaxy, fresh.galaxy);
+
+    // Legacy v1 save without galaxy preserves saved planet multipliers and syncs homeworld entry
+    const legacy = JSON.parse(JSON.stringify(fresh));
+    delete legacy.galaxy;
+    legacy.planet.multipliers = { power: 1.37, ferrite: 1.11, silicates: 1.24, volatiles: 1.08 };
+    const migrated = validateLoadedState(legacy, 6000);
+    assert.ok(migrated);
+    assert.deepEqual(migrated.planet.multipliers, legacy.planet.multipliers);
+    assert.deepEqual(migrated.galaxy.systems[0].planets[0].multipliers, legacy.planet.multipliers);
+
+    // Hostile galaxy payloads fall back safely or sanitize multipliers
+    for (const badGalaxy of ['bad', { systems: [] }, { systems: [null, { planets: [] }] }]) {
+      const hostile = JSON.parse(JSON.stringify(fresh));
+      hostile.galaxy = badGalaxy;
+      const clean = validateLoadedState(hostile, 7000);
+      assert.ok(clean && clean.galaxy.systems.length === 1);
+      assert.deepEqual(clean.galaxy.systems[0].planets[0].multipliers, clean.planet.multipliers);
+    }
+
+    const partialHostile = JSON.parse(JSON.stringify(fresh));
+    partialHostile.galaxy = {
+      systems: [{
+        planets: [{ multipliers: { power: -5, ferrite: Infinity, silicates: NaN, volatiles: 999 } }]
+      }]
+    };
+    const sanitized = validateLoadedState(partialHostile, 7000);
+    assert.ok(sanitized);
+    assert.deepEqual(sanitized.galaxy.systems[0].planets[0].multipliers, {
+      power: 1,
+      ferrite: 1,
+      silicates: 1,
+      volatiles: 10
+    });
   });
 });

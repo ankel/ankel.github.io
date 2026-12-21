@@ -8,8 +8,8 @@
 ## 1. Strategic Context, Unlock Chain & Multi-System Scope
 
 - **First 2 Solar Systems Are Tier-1:** Players progress through **two full solar systems of Tier-1 worlds** (`Ferrite`, `Silicates`, `Volatiles`, plus `Power`) before expanding to Tier-2 exotic solar systems. By the time players reach Tier-2 worlds, they already operate a mature orbital logistics network able to ship large volumes of `Fer`, `Sil`, and `Vol`.
-- **Starter Planet Yield Guarantee (`Orbit a`):** All starter homeworld yields (`power`, `ferrite`, `silicates`, and `volatiles`) roll smoothly log-uniformly in **`[1.00, 1.50]` (`100%–150%`)**. This prevents sluggish openings and guarantees `Solar Array Lv 5` (`78+ MW`) covers end-of-Milestone-1 demand (`74 MW`).
-- **Colony Worlds (`Orbits b–e`):** Each solar system supports up to 5 planets (`a`–`e`). Newly colonized planets roll standard `[0.50, 2.00]` log-uniform multipliers across all resources including Power.
+- **Starter Planet (`Orbit a` of System 0):** All four homeworld yields (`power`, `ferrite`, `silicates`, and `volatiles`) are preset to **`1.20` (`120%`)**. `Solar Array Lv 4` (`75.0 MW`) cleanly covers end-of-Milestone-1 demand (`74 MW`). *(On a 6-planet starter system, `Orbit a` may still be boosted above `1.20` if the rare `< 4.0` system-wide floor triggers.)*
+- **Colony Worlds (`Orbits b–f/g`):** Each solar system rolls **6–7 planets** (`a–f` or `a–g`; System 1 has `1` preset + `5–6` rolled), keyed deterministically by `(galaxySeed, systemIndex)` for multi-system galaxies. Rolled worlds draw a `[3.0, 4.0]` resource budget (with the `0.50` floor inside the budget) split by squared `1–100` integer weights (`50%–300%`), roll `power` independently log-uniform in `[0.50, 2.00]`, and enforce an unconditional `>= 4.0` system-wide minimum sum per resource (see [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md)).
 - **3-Character Resource Short Names:** `Fer` (`Ferrite`), `Sil` (`Silicates`), `Vol` (`Volatiles`), and `Pow` (`Power`). Zero prefix collisions exist across Tier 1 or planned Tier 2–4 resources in [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md) (`Tun`, `Rar`, `Hyd`, `Cry`, `Sup`, `Xen`, `Ant`, `Neu`, `Dar`).
 
 ### Quantum-Entangled Tech & Progression Chain
@@ -20,7 +20,7 @@ All researched technologies unlock **simultaneously empire-wide** (`state.tech` 
 3. **1st New Colony (`Orbit b`, free):** Player launches the free docked Colony Ship to colonize `Orbit b` while `Orbit a` refills toward cap. Colonizing `Orbit b` unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
 4. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (escalating orbital costs; primary sink for orbital `Vol`, plus starter orbital `Vol` sized to help cover the first Shipyard-built Colony Ship).
 5. **2nd New Colony (`Orbit c`, Shipyard Colony Ship):** Colonizing `Orbit c` unlocks the **`Orbital Drop Pods`** tech node (free cost, research timer).
-6. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets. Continue expanding to `Orbits d–e`.
+6. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets. Continue expanding to `Orbits d–f/g`.
 
 ---
 
@@ -72,7 +72,7 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 - Disabled pill while `shipyard === 0` showing unlock hint (`Orbit b` → `Orbital Shipyard` tech → `Shipyard Lv 1`).
 - Once unlocked:
   1. **Active Slipway Queue** bar at top (current ship build + progress timer).
-  2. **Docked Fleet** chips (starts with `Colony Ships: 1` upon Station unlock; includes colonize trigger for next orbit `b–e` while a Colony Ship is docked).
+  2. **Docked Fleet** chips (starts with `Colony Ships: 1` upon Station unlock; includes colonize trigger for next orbit `b–f/g` while a Colony Ship is docked).
   3. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Stats + Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
 
 ---
