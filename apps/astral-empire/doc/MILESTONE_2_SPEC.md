@@ -10,7 +10,7 @@
 - **First 2 Solar Systems Are Tier-1:** Players progress through **two full solar systems of Tier-1 worlds** (`Ferrite`, `Silicates`, `Volatiles`, plus `Power`) before expanding to Tier-2 exotic solar systems. By the time players reach Tier-2 worlds, they already operate a mature orbital logistics network able to ship large volumes of `Fer`, `Sil`, and `Vol`.
 - **Starter Planet Power Guarantee (`Orbit a`):** The starter homeworld forces `multipliers.power` into **`[1.00, 1.50]` (`>= 100%`)**, while `ferrite`, `silicates`, and `volatiles` keep `[0.90, 1.50]`. This guarantees `Solar Array Lv 5` (`78+ MW`) covers end-of-Milestone-1 demand (`74 MW`).
 - **Colony Worlds (`Orbits b–e`):** Each solar system supports up to 5 planets (`a`–`e`). Newly colonized planets roll standard `[0.50, 2.00]` log-uniform multipliers across all resources including Power.
-- **3-Character Resource Short Names:** `Fer` (`Ferrite`), `Sil` (`Silicates`), `Vol` (`Volatiles`), and `Pow` (`Power`). Zero prefix collisions exist across Tier 1 or planned Tier 2–4 resources in [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md) (`Tit`, `Rar`, `Hyd`, `Cry`, `Sup`, `Xen`, `Ant`, `Neu`, `Dar`). *(Note: `Titanium` truncates to `Tit`, so consider `Ti` or a future rename when implementing Tier 2 UI chips.)*
+- **3-Character Resource Short Names:** `Fer` (`Ferrite`), `Sil` (`Silicates`), `Vol` (`Volatiles`), and `Pow` (`Power`). Zero prefix collisions exist across Tier 1 or planned Tier 2–4 resources in [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md) (`Tun`, `Rar`, `Hyd`, `Cry`, `Sup`, `Xen`, `Ant`, `Neu`, `Dar`).
 
 ### Quantum-Entangled Tech & Progression Chain
 All researched technologies unlock **simultaneously empire-wide** (`state.tech` shared across every planet and orbital station — *"quantum entanglement"*).
@@ -150,7 +150,7 @@ Runs every **`6th` `5s` tick** (`30s`) when `orbital_drop_pods >= 1` and global 
 
 ## 6. Tier-2 / Tier-3 Cross-Planet Loop (Future Milestones)
 
-Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Titanium`, `Rare Earths`, `Hydrocarbons`) and Tier-3 (`Cryo-Helium`, `Superconductors`, `Xenocrystals`) worlds do not natively mine `Fer / Sil / Vol`. They still consume `Fer`, `Sil`, and `Vol` for local building construction and Space Elevator upkeep (`U_exotic = 0`), supplied through Orbital Drop Pods from Tier-1 colonies in the first two solar systems.
+Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungsten`, `Rare Earths`, `Hydrocarbons`) and Tier-3 (`Cryo-Helium`, `Superconductors`, `Xenocrystals`) worlds do not natively mine `Fer / Sil / Vol`. They still consume `Fer`, `Sil`, and `Vol` for local building construction and Space Elevator upkeep (`U_exotic = 0`), supplied through Orbital Drop Pods from Tier-1 colonies in the first two solar systems.
 
 ---
 
