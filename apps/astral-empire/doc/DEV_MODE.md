@@ -1,0 +1,75 @@
+# Astral Empire — Developer Mode & Debug Flags
+
+Developer and testing modes are controlled via **URL query parameters**. Flags compose freely with `&` (for example, `?checkpoint=1&tick_rate=100`), and any active flag surfaces in the amber `#devModePill` badge next to the title in the header.
+
+> **Note:** Files inside `apps/astral-empire/doc/` (including this guide) are excluded from both GitHub Pages and Cloudflare Pages preview deployments.
+
+---
+
+## Quick Reference
+
+| Query Param | Accepted Values | Default | `localStorage` Behavior | Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `?unlock_all` | Bare (`?unlock_all`) or any value except `0`, `false`, `off` (case-insensitive) | Disabled | Does not mutate `state.tech` on load; starting upgrades or research on preview-unlocked items still persists normally. | Reveals and allows interacting with all buildings, resources, and tech nodes for preview. |
+| `?tick_rate=N` | Positive number, clamped to `0.1`–`1000` | `1` | Normal save behavior. Only scales simulation speed per real second (not saved). | Multiplies how many in-game seconds pass per real second (UI interval floored at `100ms`). |
+| `?checkpoint=<id>` | Integer ID registered in `DEV_CHECKPOINTS` (currently `1`) | Disabled | **Overwrites normal save (`astral_empire_save_v1`)** on load without reading or running offline catch-up. | Boots a fresh seeded planet directly into a pre-configured milestone checkpoint. |
+
+Invalid or unrecognized values are safely ignored (for example, `?checkpoint=99`, `?checkpoint=abc`, or `?tick_rate=0`).
+
+---
+
+## Flag Details
+
+### `?unlock_all`
+- Unlocks visibility and interaction for all Tier-1 buildings, resource items (`Silicates`, `Volatiles`), and tech tree nodes without modifying `state.tech` on initial load.
+- Displays `Unlock All` in `#devModePill`.
+- Starting a build or researching a node unlocked via preview saves that action to `localStorage` normally.
+
+### `?tick_rate=N`
+- Scales elapsed real time by `N` (`0.1` to `1000`) when advancing the simulation loop (`dtReal * tickRate`).
+- Useful for fast-forwarding build/research timers (e.g. `?tick_rate=100` finishes a `120s` build in `1.2s` real time).
+- Does **not** affect offline catch-up calculations when returning to a hidden tab or reloading a saved game.
+- Displays `<N>× Tick` in `#devModePill` whenever `tickRate !== 1`.
+
+### `?checkpoint=1` (Pre-Space Elevator)
+Jumps directly to the end of Milestone 1 setup so the **Space Elevator** can be built immediately at 100% grid efficiency.
+
+State initialized on load:
+- **Buildings:**
+  - `ferrite_miner`: **Lv 3** (`12 MW` draw)
+  - `silicate_extractor`: **Lv 3** (`18 MW` draw)
+  - `volatile_harvester`: **Lv 3** (`24 MW` draw)
+  - `storage_depot`: **Lv 3** (`187,000` unified cap per resource)
+  - `space_elevator`: **Lv 0** (`20 MW` draw once built)
+  - `solar`: dynamically set via `getRequiredSolarLevel()` to the **minimum integer level** that satisfies `BASE_POWER_SUPPLY + solar × 15 × powerMult >= 74 MW` (`54 MW` extractors + `20 MW` Space Elevator):
+    - Starter planets (`100%–150%` power yield): **Lv 5** for `100%–118%`, **Lv 4** for `119%–150%`.
+- **Technology:** All Tier-1 tech nodes researched (`silicates_and_storage`, `volatiles`, `space_elevator` set to `true`), `techTabUnlocked: true`.
+- **Resources & Stats:** Pre-seeded to the exact **Space Elevator Lv 1** cost (`17,000` Ferrite, `12,750` Silicates, `7,650` Volatiles, derived from `BUILDING_DEFS.space_elevator.getCost(0)` and clamped to storage cap). Totals mirror initial resources; `playTimeSeconds`, `manualClicks`, `tickAccumulator`, and `tickCount` reset to `0`.
+- **Progress Flags:** `activeBuilds` empty, `milestoneWon: false`, `milestoneWonAt: null`.
+
+**Persistence & Refresh Behavior:**
+- Loading with `?checkpoint=1` skips reading the existing save (`loadState()` and offline catch-up are bypassed, including if a newer-version save would otherwise lock writes) and immediately autosaves the checkpoint state into `astral_empire_save_v1`, replacing any prior local save.
+- **Refreshing** with `?checkpoint=1` still in the URL resets to a fresh Checkpoint 1 planet again.
+- **Removing `?checkpoint=1`** from the URL (e.g. navigating back to `/`) loads the saved checkpoint game normally so you can continue playing from it.
+- **Restart Game** while `?checkpoint=1` is in the URL generates a new planet (honoring an optional custom seed) with Checkpoint 1 re-applied.
+- Displays `Checkpoint 1` in `#devModePill`.
+
+---
+
+## Common Test Recipes
+
+- **Quick Milestone 1 completion check:** `?checkpoint=1&tick_rate=100`
+  - Click **Upgrade to Lv. 1** on **Space Elevator**, wait ~1.2s for completion and the victory modal, then remove query params to verify persistence.
+- **Play from pre-elevator at normal speed:** `?checkpoint=1`
+- **Preview locked UI / art / tech layout:** `?unlock_all`
+- **Fast-forward a full new-game playthrough:** `?tick_rate=60`
+
+---
+
+## Adding Future Checkpoints
+
+To add checkpoints for future milestones (e.g. `?checkpoint=2` for Milestone 2 orbital logistics):
+1. Register the new integer ID, `label`, and `description` in `DEV_CHECKPOINTS` in `apps/astral-empire/engine.js`.
+2. Add a corresponding `if (id === 2)` branch inside `applyCheckpoint(state, checkpointId, nowMs)`.
+3. Cover its invariants (unlocks, power sizing, affordability, save round-trip) in `apps/astral-empire/engine.test.js`.
+4. Document the checkpoint in this file.

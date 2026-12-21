@@ -242,6 +242,14 @@
     }
   };
 
+  const DEV_CHECKPOINTS = Object.freeze({
+    1: Object.freeze({
+      id: 1,
+      label: 'Checkpoint 1',
+      description: 'Pre-Space Elevator: all Tier-1 extractors and Storage Depot Lv 3, all tech unlocked, Solar sized for Space Elevator at 100% grid, and exact Space Elevator Lv 1 resources.'
+    })
+  });
+
   /**
    * xmur3 string hash producing a deterministic 32-bit seed generator.
    */
@@ -398,6 +406,80 @@
       createdAt: nowMs,
       lastTickAt: nowMs
     };
+  }
+
+  function parseCheckpointId(raw) {
+    if (raw === null || raw === undefined) return null;
+    const str = String(raw).trim();
+    if (!/^\d+$/.test(str)) return null;
+    const id = Number(str);
+    return Object.prototype.hasOwnProperty.call(DEV_CHECKPOINTS, id) ? id : null;
+  }
+
+  function getRequiredSolarLevel(state, targetDemand) {
+    const rawMult = Number(state && state.planet && state.planet.multipliers && state.planet.multipliers.power);
+    const powerMult = Number.isFinite(rawMult) && rawMult > 0 ? rawMult : 1;
+    const perSolar = BUILDING_DEFS.solar.baseOutput * powerMult;
+    const deficit = Math.max(0, finiteNonNeg(targetDemand, 0) - BASE_POWER_SUPPLY);
+    if (deficit <= 1e-9 || perSolar <= 0) return 0;
+    return Math.ceil((deficit - 1e-11) / perSolar);
+  }
+
+  function applyCheckpoint(state, checkpointId, nowMs = Date.now()) {
+    const id = parseCheckpointId(checkpointId);
+    if (id === null || !state || typeof state !== 'object') return false;
+
+    if (id === 1) {
+      state.buildings.ferrite_miner = 3;
+      state.buildings.silicate_extractor = 3;
+      state.buildings.volatile_harvester = 3;
+      state.buildings.storage_depot = 3;
+      state.buildings.space_elevator = 0;
+
+      const targetDemand =
+        3 * BUILDING_DEFS.ferrite_miner.powerDrawPerLevel +
+        3 * BUILDING_DEFS.silicate_extractor.powerDrawPerLevel +
+        3 * BUILDING_DEFS.volatile_harvester.powerDrawPerLevel +
+        BUILDING_DEFS.space_elevator.powerDrawPerLevel;
+      state.buildings.solar = getRequiredSolarLevel(state, targetDemand);
+
+      for (const techId of TECH_ORDER) {
+        state.tech[techId] = true;
+      }
+      state.techTabUnlocked = true;
+
+      state.activeBuilds = { buildings: {}, tech: {} };
+      state.milestoneWon = false;
+      state.milestoneWonAt = null;
+      state.tickAccumulator = 0;
+      state.tickCount = 0;
+
+      const elevatorCost = BUILDING_DEFS.space_elevator.getCost(0);
+      const caps = getStorageCaps(state);
+      if (!state.stats || typeof state.stats !== 'object') {
+        state.stats = {};
+      }
+      for (const key of RESOURCE_KEYS) {
+        const amount = Math.min(caps[key], finiteNonNeg(elevatorCost[key], 0));
+        state.resources[key] = amount;
+        const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
+        state.stats[statKey] = amount;
+      }
+      state.stats.manualClicks = 0;
+      state.stats.playTimeSeconds = 0;
+      state.lastTickAt = nowMs;
+      return true;
+    }
+
+    return false;
+  }
+
+  function createCheckpointGame(checkpointId, customSeed = '', nowMs = Date.now()) {
+    const id = parseCheckpointId(checkpointId);
+    if (id === null) return null;
+    const state = createNewGame(customSeed, nowMs);
+    applyCheckpoint(state, id, nowMs);
+    return state;
   }
 
   function ensureActiveBuilds(state) {
@@ -892,6 +974,7 @@
     BUILDING_DEFS,
     TECH_ORDER,
     TECH_DEFS,
+    DEV_CHECKPOINTS,
     getUnifiedStorageCap,
     evaluatePolynomial,
     calculatePolynomialCost,
@@ -901,6 +984,10 @@
     rollMultiplier,
     generatePlanet,
     createNewGame,
+    parseCheckpointId,
+    getRequiredSolarLevel,
+    applyCheckpoint,
+    createCheckpointGame,
     getStorageCaps,
     getDerivedRates,
     wouldUpgradeExceedPower,
