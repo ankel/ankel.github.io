@@ -4,17 +4,17 @@
 A complete, playable, persistent single-planet colony loop ending when the **Space Elevator** is constructed and powered at **100% grid efficiency**.
 
 ## Starter State
-- **Seed**: Random `AE-XXXX-XXXX` (alphanumeric excluding ambiguous `0/O/1/I`), or user-supplied custom seed on reset. Starter planet names always use orbit `'a'` (`'b'`–`'e'` or explicit `options.orbit` for future non-starter worlds).
+- **Seed**: Random `AE-XXXX-XXXX` (alphanumeric excluding ambiguous `0/O/1/I`), or user-supplied custom seed on reset. Starter planet names always use orbit `'a'` (`'b'`–`'e'` or explicit `options.orbit` for future non-starter worlds), with all starter yields (`Power`, `Ferrite`, `Silicates`, `Volatiles`) in `[100%, 150%]`.
 - **Colony Lander Baseline**: `+3.0 MW` power supply and an emergency `+1.0 Ferrite / 5s` (`0.2/s`) trickle **only while `ferrite_miner === 0`** (prevents soft-locking without a manual scavenge button).
 - **Initial Stockpile**: `340 Ferrite`, `0 Silicates`, `0 Volatiles` (immediately enough for `Solar Array Lv 1` + `Ferrite Miner Lv 1`).
 - **Unified Storage Cap** (`storage_depot = L`): `3,400 × (1 + 2 × L³)` applied identically to Ferrite, Silicates, and Volatiles (`Lv 0: 3,400`, `Lv 1: 10,200`, `Lv 2: 57,800`, `Lv 3: 187,000`).
-- **Tick Cadence**: Engine wakes once every `5s` (scaled by `?tick_rate=N`, floored at `100ms`), adding per-5s production and advancing build/research timers while UI clicks stay instant.
+- **Tick Cadence**: Fixed `5s` economy tick accumulator (`tickAccumulator`, `tickCount`) advances build/research timers continuously while applying discrete per-`5s` production ticks on every `5s` boundary with no offline step truncation (scaled by `?tick_rate=N`, floored at `100ms` UI interval).
 - **Scaling Curves** (`n = target level = L + 1` for multi-level resource/power buildings; `BUILDING_SCALING_COEFFS` stores a variable-length ascending coefficient array `[c0, c1, ...]` per building evaluated by `evaluatePolynomial` / `calculatePolynomialCost` at `n`, defaulting to Curve B `[-1, 4, -3, 1]` i.e. `f(n) = n³ - 3n² + 4n - 1` -> `1, 3, 11, 31, 69, 131`):
   - **Building Cost**: `baseCost × f(n)` (pre-scaled `17×` from initial base values) for multi-level buildings (`silicate_extractor` and `volatile_harvester` use custom `n = 1` starter costs; `space_elevator` uses `[1]` fixed 1-level build)
   - **Building Time**: `baseDuration × f(n)` (`60s` Solar, `90s` Storage & Ferrite, `120s` Silicate, `150s` Volatile) at `+1 progress per in-game second` (`space_elevator` is a fixed `120s`; parallel builds allowed across distinct items; production stays at previous level until completion)
   - **Output Rate**: Linear (`∝ L`) per 5-second tick for extractors (`+2.5 / +1.8 / +1.2` per 5s) and `+15 MW/Lv` for Solar (`storage_depot` capacity scales cubically as `3,400 × (1 + 2L³)`)
   - **Tech Research**: No resource cost (`cost: {}`) and fixed linear durations (`630s` / `1,260s` / `1,890s`)
-- **Row Order & Status Bar (Planet Tab)**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Space Elevator` (locked rows are hidden). Sticky top bar shows power as `demand/capacity` MW (stacking above resources on mobile), with a yellow warning on rows whose upgrade would exceed capacity and `LOW POWER` / `Needs 100% Grid` on a completed Space Elevator during brownout. Overflowing resources scroll at `32 px/s` (`8.8s` min, `15s` CSS fallback; pauses on hover/pointer press, manual scroll under `prefers-reduced-motion`).
+- **Row Order & Status Bar (Planet Tab)**: `Solar Array` → `Storage Depot` → `Ferrite Miner` → `Silicate Extractor` → `Volatile Harvester` → `Space Elevator` (locked rows are hidden). Sticky top bar shows power as `demand/capacity` MW (stacking above resources on mobile), with a yellow warning on rows whose upgrade (including pending in-progress builds) would exceed capacity and `LOW POWER` / `Needs 100% Grid` on a completed Space Elevator during brownout. Overflowing resources scroll at `32 px/s` (`8.8s` min, `15s` CSS fallback; pauses on hover/pointer press, click/Space toggle, manual scroll under `prefers-reduced-motion`).
 - **URL Params**: `?unlock_all` (bare or any value other than `0`/`false`/`off`) unlocks all rows/resources/tech for preview without mutating saved state on load (triggering upgrades or research on preview-unlocked items still persists); `?tick_rate=N` sets `N` in-game seconds per real second (clamped to `0.1`–`1000`).
 
 ## Tier-1 Buildings
@@ -68,7 +68,7 @@ The **Technology Tree** tab is always accessible (leftmost tab; **Planet** is de
     "multipliers": {
       "power": 1.18,
       "ferrite": 1.07,
-      "silicates": 0.94,
+      "silicates": 1.04,
       "volatiles": 1.32
     }
   },

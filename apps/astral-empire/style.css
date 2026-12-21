@@ -406,7 +406,14 @@ input:focus-visible,
   border-left: 1px solid rgba(148, 163, 184, 0.22);
 }
 
+.storage-resources-viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .storage-resources-viewport.is-scrolling {
+  cursor: pointer;
   mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
 }

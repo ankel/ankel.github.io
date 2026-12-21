@@ -38,8 +38,5 @@ jobs:
           publish_branch: gh-pages
           publish_dir: ./apps/oakville-snow-globe
           destination_dir: apps/oakville-snow-globe
-          exclude: |
-            **/*.test.js
-            **/tests/**
-            serve.sh
+          exclude_assets: '.github,**/*.test.js,**/*.spec.js,**/*.test.mjs,**/*.spec.mjs,**/tests/**,doc,doc/**,**/doc/**,README.md,AGENTS.md,.DS_Store,serve.sh'
           commit_message: "deploy oakville-snow-globe from: ${{ github.event.head_commit.message }}"

@@ -35,6 +35,7 @@ const {
   startTechResearch,
   tick,
   simulateOfflineProgress,
+  isFutureSaveVersion,
   validateLoadedState
 } = AstralEngine;
 
@@ -65,14 +66,14 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     assert.ok(belowRatio > 0.45 && belowRatio < 0.55, `Expected ~50% below 1.00, got ${(belowRatio * 100).toFixed(1)}%`);
   });
 
-  it('rolls starter planet multipliers strictly in [0.90, 1.50] with ~50/50 split around 1.00', () => {
+  it('rolls asymmetric two-sided multipliers strictly in [min, max] with ~50/50 split around 1.00', () => {
     const rng = createRng('STAT-STARTER-42');
     let below = 0;
     const total = 2000;
 
     for (let i = 0; i < total; i++) {
       const m = rollMultiplier(rng, 0.9, 1.5);
-      assert.ok(m >= 0.9 && m <= 1.5, `Starter out of bounds: ${m}`);
+      assert.ok(m >= 0.9 && m <= 1.5, `Asymmetric out of bounds: ${m}`);
       if (m < 1.0) below++;
     }
 
@@ -90,6 +91,28 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     for (let i = 0; i < 20; i++) {
       const p = generatePlanet(`AE-ORBIT-FUTURE-${i}`, { isStarter: false });
       assert.match(p.name, /-\d+[b-e]$/, `Expected future planet ending in b-e, got ${p.name}`);
+    }
+  });
+
+  it('clamps all starter planet yields to [1.00, 1.50] without spiking at 1.00', () => {
+    const keys = ['power', ...RESOURCE_KEYS];
+    const atOne = Object.fromEntries(keys.map((k) => [k, 0]));
+    const belowMid = Object.fromEntries(keys.map((k) => [k, 0]));
+    const total = 100;
+
+    for (let i = 0; i < total; i++) {
+      const p = generatePlanet(`AE-STARTER-ALL-${i}`, { isStarter: true });
+      for (const key of keys) {
+        const m = p.multipliers[key];
+        assert.ok(m >= 1.0 && m <= 1.5, `Starter ${key} out of bounds: ${m}`);
+        if (m === 1.0) atOne[key]++;
+        if (m < 1.2) belowMid[key]++;
+      }
+    }
+
+    for (const key of keys) {
+      assert.ok(atOne[key] < total * 0.1, `Expected smooth [1.00, 1.50] for ${key}, saw ${atOne[key]}/${total} at 1.00`);
+      assert.ok(belowMid[key] > total * 0.25 && belowMid[key] < total * 0.75, `Expected spread across [1.00, 1.50] for ${key}, got ${belowMid[key]}/${total} < 1.2`);
     }
   });
 });
@@ -266,6 +289,28 @@ describe('AstralEngine — Power Grid & Brownout Throttling', () => {
     // Maxed single-level building never warns
     state.buildings.space_elevator = BUILDING_DEFS.space_elevator.maxLevel;
     assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), false);
+
+    // Pending MW draw from other active builds counts toward overload warning
+    state.buildings.solar = 1;
+    state.buildings.ferrite_miner = 0;
+    state.buildings.silicate_extractor = 0;
+    state.buildings.space_elevator = 0;
+    state.planet.multipliers.power = 1; // supply = BASE_POWER_SUPPLY + solar.baseOutput = 18 MW
+    assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), false);
+    state.activeBuilds.buildings.silicate_extractor = { progress: 0, duration: 120, targetLevel: 1 };
+    state.activeBuilds.buildings.volatile_harvester = { progress: 0, duration: 150, targetLevel: 1 };
+    // Pending 6 + 8 = 14 MW; adding ferrite_miner (+4) hits 18 MW exact (no warn), adding space_elevator (+20) warns
+    assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), false);
+    state.activeBuilds.buildings.space_elevator = { progress: 0, duration: 120, targetLevel: 1 };
+    // Pending space_elevator (+20) pushes ferrite_miner (+4) over 18 MW
+    assert.equal(wouldUpgradeExceedPower(state, 'ferrite_miner'), true);
+    // Does not double-count buildingId's own pending build (8 + 6 <= 18, whereas 8 + 6 + 6 > 18)
+    delete state.activeBuilds.buildings.space_elevator;
+    delete state.activeBuilds.buildings.volatile_harvester;
+    state.buildings.ferrite_miner = 2; // 8 MW demand
+    state.activeBuilds.buildings.silicate_extractor = { progress: 0, duration: 120, targetLevel: 1 }; // +6 MW pending
+    assert.equal(wouldUpgradeExceedPower(state, 'silicate_extractor'), false);
+    assert.equal(wouldUpgradeExceedPower(state, 'volatile_harvester'), true); // 8 + 6 + 8 = 22 > 18
   });
 });
 
@@ -435,10 +480,10 @@ describe('AstralEngine — Offline Catch-Up, Save Validation & Unlock All', () =
 });
 
 describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
-  it('can reach Space Elevator victory from starter Ferrite at minimum 90% rolls', () => {
+  it('can reach Space Elevator victory from starter Ferrite at minimum starter rolls', () => {
     let now = 1000;
     const state = createNewGame('AE-WORST-CASE', now);
-    state.planet.multipliers = { power: 0.9, ferrite: 0.9, silicates: 0.9, volatiles: 0.9 };
+    state.planet.multipliers = { power: 1.0, ferrite: 1.0, silicates: 1.0, volatiles: 1.0 };
 
     function waitForBuild(buildingId) {
       let guard = 0;
@@ -551,6 +596,7 @@ describe('AstralEngine — End-to-End Worst-Case Starter Playthrough', () => {
     waitForBuild('space_elevator');
 
     assert.equal(state.buildings.space_elevator, 1);
+    assert.ok(state.buildings.solar <= 5, `Expected Solar Lv <= 5 to suffice at power 1.0, got Lv ${state.buildings.solar}`);
     assert.equal(state.milestoneWon, true);
   });
 });
@@ -738,5 +784,59 @@ describe('AstralEngine — Edge Cases & Hostile Save Validation', () => {
     assert.ok(migratedDual);
     assert.equal(migratedDual.buildings.space_elevator, 0);
     assert.equal(migratedDual.tech.space_elevator, false);
+  });
+
+  it('accumulates sub-5s steps onto discrete 5s ticks, round-trips state, and loses zero time over 24h', () => {
+    const s = createNewGame('AE-ACC', 1000);
+    s.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
+    s.buildings.solar = 1;
+    s.buildings.ferrite_miner = 1;
+    s.resources.ferrite = 0;
+    s.activeBuilds.buildings.storage_depot = { progress: 0, duration: 90, targetLevel: 1 };
+
+    // 2s + 2s: build progresses continuously; discrete 5s production has not fired yet
+    tick(s, 2, 3000);
+    assert.equal(s.resources.ferrite, 0);
+    assert.equal(s.tickAccumulator, 2);
+    assert.equal(s.tickCount, 0);
+    assert.equal(s.activeBuilds.buildings.storage_depot.progress, 2);
+
+    const restored = validateLoadedState(JSON.parse(JSON.stringify(s)), 3000);
+    assert.equal(restored.tickAccumulator, 2);
+    assert.equal(restored.tickCount, 0);
+
+    tick(restored, 2, 5000);
+    assert.equal(restored.resources.ferrite, 0);
+    assert.equal(restored.tickAccumulator, 4);
+
+    // Reaching 5s fires exactly one discrete production tick
+    tick(restored, 1, 6000);
+    assert.equal(restored.resources.ferrite, BUILDING_DEFS.ferrite_miner.baseOutput);
+    assert.equal(restored.tickAccumulator, 0);
+    assert.equal(restored.tickCount, 1);
+    assert.equal(restored.activeBuilds.buildings.storage_depot.progress, 5);
+
+    // Full 24h run (17,280 ticks) loses zero time and matches exact discrete total when uncapped
+    const day = createNewGame('AE-24H-EXACT', 1000);
+    day.planet.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
+    day.buildings.storage_depot = 20; // huge cap so nothing clips
+    day.resources.ferrite = 0;
+    const expectedTicks = MAX_OFFLINE_SECONDS / TICK_INTERVAL_SECONDS;
+    const res = tick(day, MAX_OFFLINE_SECONDS, 1000 + MAX_OFFLINE_SECONDS * 1000);
+    assert.equal(day.stats.playTimeSeconds, MAX_OFFLINE_SECONDS);
+    assert.equal(day.tickCount, expectedTicks);
+    assert.equal(day.tickAccumulator, 0);
+    assert.ok(Math.abs(res.gained.ferrite - expectedTicks * BASE_FERRITE_TRICKLE) < 1e-6);
+  });
+
+  it('detects future save versions without flagging current or invalid saves', () => {
+    assert.equal(isFutureSaveVersion({ version: AstralEngine.SAVE_VERSION + 1 }), true);
+    assert.equal(isFutureSaveVersion({ version: AstralEngine.SAVE_VERSION + 99 }), true);
+    assert.equal(isFutureSaveVersion({ version: AstralEngine.SAVE_VERSION }), false);
+    assert.equal(isFutureSaveVersion({ version: 0 }), false);
+    assert.equal(isFutureSaveVersion({ version: 'bad' }), false);
+    assert.equal(isFutureSaveVersion({ version: Infinity }), false);
+    assert.equal(isFutureSaveVersion(null), false);
+    assert.equal(isFutureSaveVersion('string'), false);
   });
 });
