@@ -40,7 +40,7 @@ State initialized on load:
   - `ferrite_miner`: **Lv 3** (`12 MW` draw)
   - `silicate_extractor`: **Lv 3** (`18 MW` draw)
   - `volatile_harvester`: **Lv 3** (`24 MW` draw)
-  - `storage_depot`: **Lv 3** (`187,000` unified cap per resource)
+  - `storage_depot`: **Lv 3** (`54,400` unified cap per resource)
   - `space_elevator`: **Lv 0** (`20 MW` draw once built, `elevatorEnabled: true`)
   - `solar`: dynamically set via `getRequiredSolarLevel()` to the **minimum integer level** that satisfies `BASE_POWER_SUPPLY + solar × 15 × powerMult >= 74 MW` (`54 MW` extractors + `20 MW` Space Elevator):
     - Standard `120%` (`1.2`) starter homeworlds receive **Lv 4** (`75.0 MW`); `getRequiredSolarLevel()` dynamically sizes any custom or non-starter `power` yield.
@@ -54,7 +54,7 @@ Starts immediately after Milestone 1 completion so you can test the **Solar** ta
 State initialized on load:
 - Applies Checkpoint 1 setup on Homeworld `Orbit a`, then sets:
   - `space_elevator`: **Lv 1** (`elevatorEnabled: true`)
-  - Surface vaults filled to **Storage Depot Lv 3 cap** (`187,000` each), so uplift begins on the first `5s` tick.
+  - Surface vaults filled to **Storage Depot Lv 3 cap** (`54,400` each), so uplift begins on the first `5s` tick.
   - `milestoneWon: true`, `milestoneWonAt: nowMs`.
   - `solarStation.unlocked: true` with starter orbital stockpile (`2,400 Fer / 1,400 Sil / 1,200 Vol`) and `1` docked Colony Ship.
 

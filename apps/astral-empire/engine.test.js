@@ -181,9 +181,9 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
 describe('AstralEngine — Polynomial Scaling & Unified Storage', () => {
   it('applies unified storage cap scaling identically across all resources and clamps invalid levels', () => {
     let prev = 0;
-    for (const level of [0, 1, 2, 3]) {
+    for (const level of [0, 1, 2, 3, 4]) {
       const cap = getUnifiedStorageCap(level);
-      assert.equal(cap, BASE_STORAGE_CAP * (1 + 2 * Math.pow(level, 3)));
+      assert.equal(cap, BASE_STORAGE_CAP * (1 + level * level + 2 * level));
       assert.ok(cap > prev);
       prev = cap;
     }
@@ -204,7 +204,7 @@ describe('AstralEngine — Polynomial Scaling & Unified Storage', () => {
 
   it('scales orbital storage caps at 3.5x planetary caps', () => {
     assert.equal(BASE_ORBITAL_STORAGE_CAP, BASE_STORAGE_CAP * ORBITAL_STORAGE_MULTIPLIER);
-    for (const level of [0, 1, 2, 3]) {
+    for (const level of [0, 1, 2, 3, 4]) {
       assert.equal(getOrbitalStorageCap(level), getUnifiedStorageCap(level) * ORBITAL_STORAGE_MULTIPLIER);
     }
     const state = createNewGame('AE-ORB-CAP', 1000);
@@ -213,6 +213,20 @@ describe('AstralEngine — Polynomial Scaling & Unified Storage', () => {
     for (const key of RESOURCE_KEYS) {
       assert.equal(orbCaps[key], getOrbitalStorageCap(2));
     }
+
+    // Storage Depot & Orbital Storage use quadratic cost/time curve (cheaper than Curve B from Lv 3+)
+    const storageDef = BUILDING_DEFS.storage_depot;
+    const orbDef = STATION_BUILDING_DEFS.orbital_storage;
+    const curveB = AstralEngine.DEFAULT_SCALING_COEFFS;
+    assert.deepEqual(storageDef.scalingCoeffs, AstralEngine.STORAGE_SCALING_COEFFS);
+    assert.deepEqual(orbDef.scalingCoeffs, AstralEngine.STORAGE_SCALING_COEFFS);
+    assert.ok(getBuildingDuration(state, 'storage_depot') < calculatePolynomialCost(storageDef.baseDuration, curveB, 0) * 10);
+    assert.equal(calculatePolynomialCost(1, storageDef.scalingCoeffs, 0), 1);
+    assert.equal(calculatePolynomialCost(1, storageDef.scalingCoeffs, 1), 3);
+    assert.equal(calculatePolynomialCost(1, storageDef.scalingCoeffs, 2), 7);
+    assert.equal(calculatePolynomialCost(1, storageDef.scalingCoeffs, 3), 13);
+    assert.ok(calculatePolynomialCost(1, storageDef.scalingCoeffs, 2) < calculatePolynomialCost(1, curveB, 2));
+    assert.ok(calculatePolynomialCost(1, orbDef.scalingCoeffs, 3) < calculatePolynomialCost(1, curveB, 3));
   });
 
   it('evaluates ascending coefficient arrays, scales scalar/object costs, and clamps invalid inputs', () => {
@@ -537,7 +551,7 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     const home = getActivePlanet(state);
     home.multipliers = { power: 1.2, ferrite: 1.2, silicates: 1.2, volatiles: 1.2 };
     home.buildings.solar = 5;
-    home.buildings.storage_depot = 3; // cap 187,000
+    home.buildings.storage_depot = 3; // cap 54,400
     home.buildings.ferrite_miner = 3; // 10.8/5s
     home.buildings.silicate_extractor = 3; // 10.8/5s
     home.buildings.volatile_harvester = 3; // 10.8/5s

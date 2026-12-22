@@ -57,9 +57,9 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 | Building ID | Name | Unlock | Role | Power Draw | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | Exact MW/Lv & cost curve TBD |
-| `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + 2L³)` per resource |
+| `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + L² + 2L)` per resource |
 | `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | Constant MW (TBD) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab |
-| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + 2L³)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
+| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + L² + 2L)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
 
 #### Sub-Tab 2: `Logistics`
 - **Drop Cycle Header:**
@@ -84,14 +84,14 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 
 Because microgravity racks do not support surface gravity loads, Orbital Storage scales at **`3.5×`** planetary Storage Depot capacity. Caps are strictly **per-resource** (never a shared pool, preventing one full resource from blocking another):
 
-$$\text{orbitalCap}(L) = 3.5 \times 3{,}400 \times (1 + 2L^3) = 11{,}900 \times (1 + 2L^3)$$
+$$\text{orbitalCap}(L) = 3.5 \times 3{,}400 \times (1 + L^2 + 2L) = 11{,}900 \times (1 + L^2 + 2L)$$
 
 | Level `L` | Per-Resource Orbital Cap | Planetary Cap (Reference) |
 | :---: | :---: | :---: |
 | `0` | `11,900` | `3,400` |
-| `1` | `35,700` | `10,200` |
-| `2` | `202,300` | `57,800` |
-| `3` | `654,500` | `187,000` |
+| `1` | `47,600` | `13,600` |
+| `2` | `107,100` | `30,600` |
+| `3` | `190,400` | `54,400` |
 
 ---
 
@@ -136,13 +136,13 @@ Tracks a persistent `dropProgressSeconds ∈ [0, 30)` counter that advances **on
 
 - **Station Brownout Cutoff:** Any Station brownout completely cuts off drops — the `30s` drop progress bar **freezes** at its current value (retaining progress without firing) and resumes once Station power returns to `100%`.
 - **Cycle Gross Drop Budget `D(L)` (`5%` of same-level Orbital Storage cap):**
-  $$D(L) = 0.05 \times \text{orbitalCap}(L) = 595 \times (1 + 2L^3) \quad (L \ge 1,\; D(0) = 0)$$
+  $$D(L) = 0.05 \times \text{orbitalCap}(L) = 595 \times (1 + L^2 + 2L) \quad (L \ge 1,\; D(0) = 0)$$
 
   | Level `L` | Gross Drop `D(L)` (`5%` of cap) | Net Delivered (`95%`) | Same-Level Orbital Cap (Reference) |
   | :---: | :---: | :---: | :---: |
-  | `1` | `1,785` | `1,695.75` | `35,700` |
-  | `2` | `10,115` | `9,609.25` | `202,300` |
-  | `3` | `32,725` | `31,088.75` | `654,500` |
+  | `1` | `2,380` | `2,261` | `47,600` |
+  | `2` | `5,355` | `5,087.25` | `107,100` |
+  | `3` | `9,520` | `9,044` | `190,400` |
 
 - **Default Receive Filters:** **`ON` everywhere** across all colonized planets (including Homeworld `Orbit a`). Capped planets automatically have `freeSpace = 0`, receiving `0` drops while full. A prominent 1-click **`[Pause Drops]`** toggle lets players save orbital stock for Station builds or Colony Ships.
 - **Upkeep (deadlock-free):**
@@ -174,7 +174,7 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
   1. Apply completed builds/research due at this tick.
   2. Surface production across all planets.
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
-  4. **Orbital Drop Pods (`Orbit → Planets`):** advance `dropProgressSeconds` only when unpaused and Station grid efficiency is `100%`; when `dropProgressSeconds >= 30s`, execute equal-share water-filling with `D(L) = 595 × (1 + 2L³)` and `5%` payload loss, then subtract `30s`.
+  4. **Orbital Drop Pods (`Orbit → Planets`):** advance `dropProgressSeconds` only when unpaused and Station grid efficiency is `100%`; when `dropProgressSeconds >= 30s`, execute equal-share water-filling with `D(L) = 595 × (1 + L² + 2L)` and `5%` payload loss, then subtract `30s`.
   *(Running lift before drop prevents ping-ponging a freshly dropped resource straight back up on the same tick.)*
 - **Save Schema (`version: 2`, no `v1` migration during active development):**
   - Stores `galaxy`, `planets: [homeworld, ...]` (each with its own `resources`, `buildings`, `elevatorEnabled`, `dropReceiveFilter`, and `activeBuilds`), `activePlanetId`, shared empire `tech` + `activeTechBuilds`, and `solarStation` (`unlocked`, `buildings`, `resources`, `activeBuilds`, `dropPodsEnabled`, `dropProgressSeconds`, `ships`).
@@ -189,7 +189,7 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
    - Starter Solar Station baseline power: **`10.0 MW`** (`BASE_STATION_POWER_SUPPLY`)
    - Starter orbital stockpile: **`2,400 Fer / 1,400 Sil / 1,200 Vol`** (`STARTER_ORBITAL_STOCKPILE`)
    - `solar_satellites`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 800, silicates: 400 }`, base duration `60s`, `+25 MW/Lv`, `0 MW` draw
-   - `orbital_storage`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 1200, silicates: 600 }`, base duration `90s`, `11,900 × (1 + 2L³)` per resource, `0 MW` draw
+   - `orbital_storage`: quadratic `[1, -1, 1]` (`n² - n + 1`), base cost `{ ferrite: 1200, silicates: 600 }`, base duration `90s`, `11,900 × (1 + L² + 2L)` per resource, `0 MW` draw
 2. **Remaining for Chunks 3 & 4:**
    - Exact cost curves, build durations, and MW draws for `shipyard`, `orbital_drop_pods`, and **Colony Ships**.
    - Exact research durations for **`Orbital Shipyard`** and **`Orbital Drop Pods`**.
