@@ -15,6 +15,10 @@ const {
   STARTER_ORBITAL_STOCKPILE,
   ELEVATOR_UPKEEP_RATIO,
   ELEVATOR_LIFT_CAP_RATIO,
+  OVERDRIVE_BUILDING_IDS,
+  OVERDRIVE_MAX,
+  OVERDRIVE_GAIN_RATE,
+  OVERDRIVE_BASE_DECAY_RATE,
   PLANET_ORBITS,
   STARTER_PLANET_MULTIPLIER,
   SYSTEM_MIN_PLANETS,
@@ -65,6 +69,13 @@ const {
   getElevatorUpkeepPerTick,
   getElevatorLiftCapPerTick,
   waterFillEqualShare,
+  isOverdriveBuilding,
+  getBuildingOverdrive,
+  getActiveOverdriveCount,
+  getOverdriveDecayRate,
+  setOverdriveTarget,
+  clearOverdriveTarget,
+  resetAllOverdrive,
   getDerivedRates,
   computeSpaceElevatorUplift,
   getOrbitalDerivedRates,
@@ -85,7 +96,8 @@ const {
   tick,
   simulateOfflineProgress,
   isFutureSaveVersion,
-  validateLoadedState
+  validateLoadedState,
+  serializeState
 } = AstralEngine;
 
 describe('AstralEngine — Seeded Generation & Multipliers', () => {
@@ -1138,3 +1150,194 @@ describe('AstralEngine — Orbital Fleet & Planet Colonization', () => {
     assert.equal(validated.solarStation.ships.colony_ship, 0);
   });
 });
+
+describe('AstralEngine — Overdrive', () => {
+  const approxEqual = (actual, expected, eps = 1e-9, msg) => {
+    assert.ok(Math.abs(actual - expected) <= eps, msg || `Expected ${actual} to be within ${eps} of ${expected}`);
+  };
+
+  it('allows Overdrive only on built resource extractors and leaves power demand unchanged', () => {
+    const state = createNewGame('AE-OD-ELIGIBLE', 1000);
+    const home = getActivePlanet(state);
+
+    // Rejects non-extractors and Lv 0 extractors
+    home.buildings.solar = 2;
+    home.buildings.storage_depot = 1;
+    home.buildings.space_elevator = 1;
+    assert.equal(isOverdriveBuilding('solar'), false);
+    assert.equal(isOverdriveBuilding('storage_depot'), false);
+    assert.equal(isOverdriveBuilding('space_elevator'), false);
+    assert.equal(setOverdriveTarget(state, home.id, 'solar'), false);
+    assert.equal(setOverdriveTarget(state, home.id, 'storage_depot'), false);
+    assert.equal(setOverdriveTarget(state, home.id, 'space_elevator'), false);
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), false);
+    assert.equal(state.overdriveTarget, null);
+
+    // Accepts Lv >= 1 extractors and does not multiply emergency trickle at Lv 0
+    const baseTrickle = getDerivedRates(home).ratesPerTick.ferrite;
+    assert.equal(baseTrickle, BASE_FERRITE_TRICKLE);
+    home.overdrive.ferrite_miner = 0.5;
+    assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    assert.equal(getDerivedRates(home).ratesPerTick.ferrite, BASE_FERRITE_TRICKLE);
+
+    home.buildings.ferrite_miner = 2;
+    home.buildings.silicate_extractor = 1;
+    home.buildings.volatile_harvester = 1;
+    home.overdrive.ferrite_miner = 0;
+
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), true);
+    assert.equal(setOverdriveTarget(state, home.id, 'silicate_extractor'), true);
+    assert.equal(setOverdriveTarget(state, home.id, 'volatile_harvester'), true);
+
+    const beforeRates = getDerivedRates(home);
+    home.overdrive.ferrite_miner = OVERDRIVE_MAX;
+    home.overdrive.silicate_extractor = OVERDRIVE_MAX;
+    home.overdrive.volatile_harvester = OVERDRIVE_MAX;
+    const afterRates = getDerivedRates(home);
+
+    assert.equal(afterRates.powerDemand, beforeRates.powerDemand);
+    assert.equal(afterRates.powerSupply, beforeRates.powerSupply);
+    assert.equal(afterRates.gridEfficiency, beforeRates.gridEfficiency);
+    assert.equal(afterRates.isBrownout, beforeRates.isBrownout);
+  });
+
+  it('ramps Overdrive at +1%/s up to +50%, multiplies production ticks, and feeds Space Elevator uplift', () => {
+    const state = createCheckpointGame(2, 'AE-OD-BOOST', 1000);
+    const home = getActivePlanet(state);
+    // Size Space Elevator above extractor rate so wantLift is not capped by liftCap
+    home.buildings.space_elevator = 10;
+    const totalDemand =
+      home.buildings.ferrite_miner * BUILDING_DEFS.ferrite_miner.powerDrawPerLevel +
+      home.buildings.silicate_extractor * BUILDING_DEFS.silicate_extractor.powerDrawPerLevel +
+      home.buildings.volatile_harvester * BUILDING_DEFS.volatile_harvester.powerDrawPerLevel +
+      home.buildings.space_elevator * BUILDING_DEFS.space_elevator.powerDrawPerLevel;
+    home.buildings.solar = getRequiredSolarLevel(home, totalDemand);
+
+    const baseline = getDerivedRates(home);
+    const upkeepFerrite = getElevatorUpkeepPerTick(home.buildings.space_elevator).ferrite;
+    const baseUplift = computeSpaceElevatorUplift(state).perPlanet[home.id].wantLift.ferrite;
+    approxEqual(baseUplift, baseline.ratesPerTick.ferrite - upkeepFerrite);
+
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), true);
+    tick(state, 20, 21000);
+    approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), 0.2);
+
+    tick(state, 100, 121000);
+    approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), OVERDRIVE_MAX);
+
+    const boosted = getDerivedRates(home);
+    approxEqual(boosted.ratesPerTick.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX));
+    approxEqual(boosted.ratesPerTick.silicates, baseline.ratesPerTick.silicates);
+
+    const boostedUplift = computeSpaceElevatorUplift(state).perPlanet[home.id].wantLift.ferrite;
+    assert.ok(boostedUplift > baseUplift, 'Expected higher Space Elevator lift demand during Ferrite Overdrive');
+    approxEqual(boostedUplift, boosted.ratesPerTick.ferrite - upkeepFerrite);
+
+    // Verify actual 5s tick production matches boosted rate (minus active elevator upkeep) when below cap
+    home.resources.ferrite = 0;
+    const res = tick(state, 5, 126000);
+    approxEqual(res.gained.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX) - upkeepFerrite, 1e-6);
+  });
+
+  it('decays globally across planets at 2^(n-1)%/s with step-size invariance across zero crossings', () => {
+    // 1) Single active unhovered decays at 1%/s
+    const s1 = createCheckpointGame(1, 'AE-OD-DECAY1', 1000);
+    const h1 = getActivePlanet(s1);
+    h1.overdrive.ferrite_miner = 0.2;
+    assert.equal(getActiveOverdriveCount(s1), 1);
+    assert.equal(getOverdriveDecayRate(1), 0.01);
+    tick(s1, 5, 6000);
+    approxEqual(getBuildingOverdrive(h1, 'ferrite_miner'), 0.15);
+
+    // 2) Hovering B while A is at 0.20 decays A at 2%/s and matches 15x1s ticks exactly
+    const bulk = createCheckpointGame(1, 'AE-OD-INVARIANCE', 1000);
+    const stepped = createCheckpointGame(1, 'AE-OD-INVARIANCE', 1000);
+    for (const s of [bulk, stepped]) {
+      const p = getActivePlanet(s);
+      p.overdrive.ferrite_miner = 0.2;
+      assert.equal(setOverdriveTarget(s, p.id, 'silicate_extractor'), true);
+      assert.equal(getActiveOverdriveCount(s), 2);
+      assert.equal(getOverdriveDecayRate(2), 0.02);
+    }
+
+    tick(bulk, 15, 16000);
+    for (let i = 1; i <= 15; i++) {
+      tick(stepped, 1, 1000 + i * 1000);
+    }
+
+    approxEqual(getBuildingOverdrive(getActivePlanet(bulk), 'ferrite_miner'), 0);
+    approxEqual(getBuildingOverdrive(getActivePlanet(bulk), 'silicate_extractor'), 0.15);
+    approxEqual(
+      getBuildingOverdrive(getActivePlanet(bulk), 'ferrite_miner'),
+      getBuildingOverdrive(getActivePlanet(stepped), 'ferrite_miner')
+    );
+    approxEqual(
+      getBuildingOverdrive(getActivePlanet(bulk), 'silicate_extractor'),
+      getBuildingOverdrive(getActivePlanet(stepped), 'silicate_extractor')
+    );
+
+    // 3) 3 active buildings across 2 colonized planets decay at 4%/s -> 2%/s -> 1%/s
+    const multi = createCheckpointGame(2, 'AE-OD-MULTI', 1000);
+    const home = multi.planets[0];
+    const targetDef = getUncolonizedPlanets(multi, 0)[0];
+    const colony = colonizePlanet(multi, targetDef.id, 1000);
+    assert.ok(colony);
+    colony.buildings.ferrite_miner = 1;
+
+    home.overdrive.ferrite_miner = 0.08;
+    home.overdrive.silicate_extractor = 0.12;
+    colony.overdrive.ferrite_miner = 0.20;
+    assert.equal(getActiveOverdriveCount(multi), 3);
+    assert.equal(getOverdriveDecayRate(3), 0.04);
+
+    // First 2s at 4%/s: home.ferrite -> 0, home.silicate -> 0.04, colony.ferrite -> 0.12
+    // Next 2s at 2%/s: home.silicate -> 0, colony.ferrite -> 0.08
+    // Final 3s at 1%/s: colony.ferrite -> 0.05
+    tick(multi, 7, 8000);
+    approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    approxEqual(getBuildingOverdrive(home, 'silicate_extractor'), 0);
+    approxEqual(getBuildingOverdrive(colony, 'ferrite_miner'), 0.05);
+  });
+
+  it('excludes Overdrive from serialized saves, ignores saved Overdrive on load, and zeroes it offline', () => {
+    const start = 1_000_000;
+    const state = createCheckpointGame(2, 'AE-OD-PERSIST', start);
+    const home = getActivePlanet(state);
+    home.resources.ferrite = 0;
+    home.overdrive.ferrite_miner = 0.4;
+    setOverdriveTarget(state, home.id, 'ferrite_miner');
+
+    const serialized = serializeState(state);
+    assert.equal(serialized.includes('overdrive'), false);
+    assert.equal(serialized.includes('overdriveTarget'), false);
+
+    // Even if raw save JSON is tampered with non-zero overdrive values, load resets them
+    const raw = JSON.parse(serialized);
+    raw.overdriveTarget = { planetId: home.id, buildingId: 'ferrite_miner' };
+    raw.planets[0].overdrive = { ferrite_miner: 0.5, silicate_extractor: 0.5, volatile_harvester: 0.5 };
+    const loaded = validateLoadedState(raw, start + 1000);
+    assert.ok(loaded);
+    assert.equal(loaded.overdriveTarget, null);
+    assert.equal(getActiveOverdriveCount(loaded), 0);
+    assert.equal(getBuildingOverdrive(getActivePlanet(loaded), 'ferrite_miner'), 0);
+
+    // Short (< 5s) offline call still zeroes Overdrive immediately
+    const shortOffline = createCheckpointGame(2, 'AE-OD-OFF-SHORT', start);
+    const sh = getActivePlanet(shortOffline);
+    sh.overdrive.ferrite_miner = 0.3;
+    setOverdriveTarget(shortOffline, sh.id, 'ferrite_miner');
+    simulateOfflineProgress(shortOffline, start + 2000);
+    assert.equal(shortOffline.overdriveTarget, null);
+    assert.equal(getBuildingOverdrive(sh, 'ferrite_miner'), 0);
+
+    // Longer offline simulation grants zero Overdrive bonus
+    const baseline = getDerivedRates(home);
+    const normalRatesFerrite = baseline.ratesPerTick.ferrite / (1 + 0.4);
+    const upkeepFerrite = getElevatorUpkeepPerTick(home.buildings.space_elevator).ferrite;
+    const longReport = simulateOfflineProgress(state, start + 10000);
+    assert.equal(state.overdriveTarget, null);
+    assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    approxEqual(longReport.gained.ferrite, (normalRatesFerrite - upkeepFerrite) * 2, 1e-6);
+  });
+});
+
