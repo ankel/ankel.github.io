@@ -1174,3 +1174,32 @@ describe('AstralEngine — Solar System & Galaxy Rolling', () => {
     });
   });
 });
+
+describe('AstralEngine — 1s UI Tick vs 5s Economy Cadence', () => {
+  it('advances active build progress and play time on every 1s tick while updating resources only on the 5s boundary', () => {
+    const start = 10_000;
+    const state = createNewGame('AE-UI-1S', start);
+    state.buildings.solar = 1;
+    state.buildings.ferrite_miner = 1;
+    state.resources.ferrite = getBuildingCost(state, 'solar').ferrite;
+    assert.equal(startBuildingUpgrade(state, 'solar', start), true);
+
+    const ferriteBefore = state.resources.ferrite;
+    const expectedGain = getDerivedRates(state).ratesPerTick.ferrite;
+
+    for (let s = 1; s <= 4; s++) {
+      tick(state, 1, start + s * 1000);
+      assert.equal(state.activeBuilds.buildings.solar.progress, s);
+      assert.equal(state.stats.playTimeSeconds, s);
+      assert.equal(state.tickCount, 0);
+      assert.equal(state.resources.ferrite, ferriteBefore, `Expected resources unchanged at t=${s}s`);
+    }
+
+    tick(state, 1, start + 5000);
+    assert.equal(state.activeBuilds.buildings.solar.progress, 5);
+    assert.equal(state.stats.playTimeSeconds, 5);
+    assert.equal(state.tickCount, 1);
+    assert.equal(state.tickAccumulator, 0);
+    assert.ok(Math.abs(state.resources.ferrite - (ferriteBefore + expectedGain)) < 1e-9);
+  });
+});

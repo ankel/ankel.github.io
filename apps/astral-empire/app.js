@@ -97,12 +97,14 @@
 
   let state = null;
   let lastFrameAt = Date.now();
-  let ticksSinceSave = 0;
+  let lastSavedTickCount = 0;
   let toastTimeoutId = null;
   let victoryModalShown = false;
   let pendingVictoryAfterOffline = false;
   let buildingEls = {};
 
+  const UI_TICK_INTERVAL_MS = 1000;
+  const MIN_UI_TICK_INTERVAL_MS = 100;
   const SAVE_EVERY_TICKS = 20;
   let saveWriteLocked = false;
   let marqueeUserPaused = false;
@@ -160,9 +162,10 @@
     try {
       localStorage.setItem(Engine.SAVE_KEY, JSON.stringify(state));
       const savedAt = Date.now();
-      ticksSinceSave = 0;
+      lastSavedTickCount = state.tickCount || 0;
       dom.saveStatus.textContent = `Saved locally (${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
     } catch {
+      lastSavedTickCount = state.tickCount || 0;
       dom.saveStatus.textContent = 'Save unavailable (storage full/blocked)';
     }
   }
@@ -233,7 +236,7 @@
     refs.wrap.setAttribute('aria-valuemax', String(duration));
     refs.wrap.setAttribute('aria-valuenow', String(Math.floor(progress)));
     refs.wrap.setAttribute('aria-valuetext', `${Math.floor(progress)} of ${duration} seconds (${Math.round(pct)}%)`);
-    refs.fill.style.width = `${pct.toFixed(1)}%`;
+    refs.fill.style.width = `${pct.toFixed(2)}%`;
     refs.label.textContent = labelText;
   }
 
@@ -536,6 +539,7 @@
       } else if (isMax) {
         refs.costList.hidden = true;
         refs.progress.wrap.hidden = true;
+        refs.progress.fill.style.width = '0%';
         refs.actionBtn.hidden = false;
         refs.actionBtn.disabled = true;
         refs.actionBtn.textContent = 'Constructed';
@@ -543,6 +547,7 @@
         const cost = Engine.getBuildingCost(state, id);
         const duration = Engine.getBuildingDuration(state, id);
         refs.progress.wrap.hidden = true;
+        refs.progress.fill.style.width = '0%';
         refs.costList.hidden = false;
         refs.actionBtn.hidden = false;
         renderCostChips(refs.costList, cost);
@@ -887,7 +892,7 @@
       ? Engine.createCheckpointGame(checkpointId, customSeed, Date.now())
       : Engine.createNewGame(customSeed, Date.now());
     lastFrameAt = state.lastTickAt;
-    ticksSinceSave = 0;
+    lastSavedTickCount = state.tickCount || 0;
     victoryModalShown = false;
     pendingVictoryAfterOffline = false;
     try {
@@ -1134,11 +1139,15 @@
     }
 
     lastFrameAt = Date.now();
-    const intervalMs = Math.max(100, Math.round((Engine.TICK_INTERVAL_SECONDS * 1000) / tickRate));
+    lastSavedTickCount = state.tickCount || 0;
+    const intervalMs = Math.min(
+      UI_TICK_INTERVAL_MS,
+      Math.max(MIN_UI_TICK_INTERVAL_MS, Math.round(UI_TICK_INTERVAL_MS / tickRate))
+    );
+    document.documentElement.style.setProperty('--progress-transition', `${Math.round(intervalMs * 0.95)}ms`);
     setInterval(() => {
       const { wonNow } = flushPendingTick(Date.now());
-      ticksSinceSave += 1;
-      if (!wonNow && ticksSinceSave >= SAVE_EVERY_TICKS) {
+      if (!wonNow && (state.tickCount - lastSavedTickCount) >= SAVE_EVERY_TICKS) {
         saveState();
       }
     }, intervalMs);
