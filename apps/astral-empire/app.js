@@ -663,27 +663,8 @@
       img.src = ART_PATHS[id];
       img.alt = `${def.name} concept illustration`;
       img.loading = def.requiresTech ? 'lazy' : 'eager';
-      if (isOverdriveCapable) {
-        img.draggable = false;
-      }
       thumb.appendChild(img);
-
-      if (isOverdriveCapable) {
-        let lastThumbPointerWasTouch = false;
-        thumb.addEventListener('pointerdown', (e) => {
-          lastThumbPointerWasTouch = e.pointerType === 'touch';
-        });
-        thumb.addEventListener('click', (e) => {
-          const isExplicitTouch = e.pointerType === 'touch';
-          const isExplicitMouseOrPen = e.pointerType === 'mouse' || e.pointerType === 'pen';
-          const fromTouch = isExplicitTouch || (!isExplicitMouseOrPen && lastThumbPointerWasTouch && e.detail !== 0);
-          lastThumbPointerWasTouch = false;
-          if (fromTouch) return;
-          openArtPreview(ART_PATHS[id], def.name);
-        });
-      } else {
-        thumb.addEventListener('click', () => openArtPreview(ART_PATHS[id], def.name));
-      }
+      thumb.addEventListener('click', () => openArtPreview(ART_PATHS[id], def.name));
 
       const info = document.createElement('div');
       info.className = 'building-info';
@@ -835,7 +816,7 @@
         });
         row.addEventListener('pointerdown', (e) => {
           if (e.pointerType !== 'touch') return;
-          if (e.target && e.target.closest && e.target.closest('button:not(.building-thumb)')) return;
+          if (e.target && e.target.closest && e.target.closest('button')) return;
           cancelTouchHold(false);
           const hold = {
             buildingId: id,
@@ -873,6 +854,7 @@
           }
         });
         row.addEventListener('contextmenu', (e) => {
+          if (e.target && e.target.closest && e.target.closest('.building-thumb')) return;
           if (touchHoldState || (window.matchMedia && window.matchMedia('(hover: none)').matches)) {
             e.preventDefault();
           }
@@ -1064,8 +1046,6 @@
   function updateBuildings(planet, derived, orbitalDerived) {
     const activeBuilds = planet.activeBuilds || {};
     const liftEntry = orbitalDerived.planetUplifts[planet.id] || null;
-    const activeOverdriveCount = Engine.getActiveOverdriveCount(state);
-    const decayRate = Engine.getOverdriveDecayRate(activeOverdriveCount);
 
     for (const id of Engine.BUILDING_ORDER) {
       const def = Engine.BUILDING_DEFS[id];
@@ -1168,26 +1148,10 @@
             pill.textContent = 'Disabled — brownout';
             pill.classList.add('is-brownout');
             refs.overdrive.hints.hidden = true;
-          } else if (isTargeted && isOdMax) {
-            pill.hidden = false;
-            pill.textContent = 'MAX';
-            pill.classList.add('is-max');
-            refs.overdrive.hints.hidden = true;
-          } else if (isTargeted) {
-            pill.hidden = false;
-            pill.textContent = `+${Math.round(Engine.OVERDRIVE_GAIN_RATE * 100)}%/s`;
-            pill.classList.add('is-charging');
-            refs.overdrive.hints.hidden = true;
-          } else if (isActive) {
-            pill.hidden = false;
-            pill.textContent = `-${Math.round(decayRate * 100)}%/s`;
-            pill.classList.add('is-decaying');
-            if (activeOverdriveCount >= 2) pill.classList.add('is-fast-decay');
-            refs.overdrive.hints.hidden = true;
           } else {
             pill.hidden = true;
             pill.textContent = '';
-            refs.overdrive.hints.hidden = false;
+            refs.overdrive.hints.hidden = isTargeted || isActive;
           }
         }
       }
