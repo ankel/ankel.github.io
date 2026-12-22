@@ -5,13 +5,27 @@
 (function () {
   'use strict';
 
-  const SAVE_VERSION = 1;
+  const SAVE_VERSION = 2;
   const SAVE_KEY = 'astral_empire_save_v1';
   const MAX_OFFLINE_SECONDS = 86400; // 24 hours
   const BASE_POWER_SUPPLY = 3.0; // Colony Lander baseline MW
   const TICK_INTERVAL_SECONDS = 5; // Resource rates are defined per 5-second tick
   const BASE_FERRITE_TRICKLE = 1.0; // Emergency trickle per 5s tick only while ferrite_miner === 0
   const BASE_STORAGE_CAP = 3400; // Unified cap across all resources at Storage Depot Lv 0 (17x base)
+
+  const ORBITAL_STORAGE_MULTIPLIER = 3.5;
+  const BASE_ORBITAL_STORAGE_CAP = BASE_STORAGE_CAP * ORBITAL_STORAGE_MULTIPLIER; // 11,900
+  const BASE_STATION_POWER_SUPPLY = 10.0; // Provisional playtest baseline MW
+  const STARTER_ORBITAL_STOCKPILE = Object.freeze({ ferrite: 2400, silicates: 1400, volatiles: 1200 });
+  const ELEVATOR_UPKEEP_RATIO = 0.10;
+  const ELEVATOR_LIFT_CAP_RATIO = 0.75;
+  const RESOURCE_EXTRACTOR_MAP = Object.freeze({
+    ferrite: 'ferrite_miner',
+    silicates: 'silicate_extractor',
+    volatiles: 'volatile_harvester'
+  });
+  const STATION_BUILDING_ORDER = ['solar_satellites', 'orbital_storage'];
+  const ALL_STATION_BUILDING_IDS = ['solar_satellites', 'orbital_storage', 'shipyard', 'orbital_drop_pods'];
 
   const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -51,6 +65,11 @@
     return BASE_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
   }
 
+  function getOrbitalStorageCap(level) {
+    const L = Math.max(0, Math.floor(Number(level) || 0));
+    return BASE_ORBITAL_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
+  }
+
   // Default Curve B: f(n) = -1 + 4n - 3n^2 + n^3 (f(1)=1, f(2)=3, f(3)=11, f(4)=31, f(5)=69, f(6)=131)
   const DEFAULT_SCALING_COEFFS = Object.freeze([-1, 4, -3, 1]);
 
@@ -60,7 +79,7 @@
     ferrite_miner: Object.freeze([...DEFAULT_SCALING_COEFFS]),
     silicate_extractor: Object.freeze([...DEFAULT_SCALING_COEFFS]),
     volatile_harvester: Object.freeze([...DEFAULT_SCALING_COEFFS]),
-    space_elevator: Object.freeze([1])
+    space_elevator: Object.freeze([...DEFAULT_SCALING_COEFFS])
   });
 
   /**
@@ -199,21 +218,62 @@
     space_elevator: {
       id: 'space_elevator',
       name: 'Space Elevator',
-      shortDesc: 'Orbital tether linking surface industry to high orbit — completes Milestone 1.',
+      shortDesc: 'Orbital tether linking surface industry to high orbit — lifts capped surplus into Orbital Storage.',
       requiresTech: 'space_elevator',
-      maxLevel: 1,
+      maxLevel: Infinity,
       baseOutput: 0,
       outputResource: null,
       powerDrawPerLevel: 20,
       scalingCoeffs: BUILDING_SCALING_COEFFS.space_elevator,
-      baseCost: { ferrite: 17000, silicates: 12750, volatiles: 7650 },
+      starterCost: { ferrite: 17000, silicates: 12750, volatiles: 7650 },
+      baseCost: { ferrite: 1700, silicates: 1275, volatiles: 765 },
       baseDuration: 120,
       getCost(level) {
-        if (level >= 1) return {};
+        if (level === 0) return { ...this.starterCost };
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        if (level >= 1) return 0;
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
+      }
+    }
+  };
+
+  const STATION_BUILDING_DEFS = {
+    solar_satellites: {
+      id: 'solar_satellites',
+      name: 'Solar Satellites',
+      shortDesc: 'Orbital photovoltaic wings supplying continuous MW power to the Solar Station.',
+      requiresTech: null,
+      maxLevel: Infinity,
+      baseOutput: 25,
+      outputResource: 'power',
+      powerDrawPerLevel: 0,
+      scalingCoeffs: DEFAULT_SCALING_COEFFS,
+      baseCost: { ferrite: 800, silicates: 400 },
+      baseDuration: 60,
+      getCost(level) {
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
+      },
+      getDuration(level) {
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
+      }
+    },
+    orbital_storage: {
+      id: 'orbital_storage',
+      name: 'Orbital Storage',
+      shortDesc: 'Microgravity orbital vaults expanding per-resource storage (3.5× planetary vaults).',
+      requiresTech: null,
+      maxLevel: Infinity,
+      baseOutput: 0,
+      outputResource: null,
+      powerDrawPerLevel: 0,
+      scalingCoeffs: DEFAULT_SCALING_COEFFS,
+      baseCost: { ferrite: 1200, silicates: 600 },
+      baseDuration: 90,
+      getCost(level) {
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
+      },
+      getDuration(level) {
         return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
     }
@@ -259,6 +319,11 @@
       id: 1,
       label: 'Checkpoint 1',
       description: 'Pre-Space Elevator: all Tier-1 extractors and Storage Depot Lv 3, all tech unlocked, Solar sized for Space Elevator at 100% grid, and exact Space Elevator Lv 1 resources.'
+    }),
+    2: Object.freeze({
+      id: 2,
+      label: 'Checkpoint 2',
+      description: 'Post-Space Elevator: Solar Station unlocked with starter orbital stock, Homeworld Space Elevator Lv 1 ON, and capped surface vaults ready for immediate orbital uplift.'
     })
   });
 
@@ -507,26 +572,25 @@
     };
   }
 
-  function createNewGame(customSeed, nowMs = Date.now()) {
-    const cleaned = normalizeSeed(customSeed);
-    const seed = cleaned.length > 0 ? cleaned : generateRandomSeed();
-    const galaxy = generateGalaxy(seed, { systemCount: 1 });
-    const homeworld = galaxy.systems[0].planets[0];
-
+  function createColonizedPlanet(planetDef, initialResources = {}) {
     return {
-      version: SAVE_VERSION,
-      seed,
-      planet: {
-        name: homeworld.name,
-        tier: homeworld.tier,
-        classification: homeworld.classification,
-        multipliers: { ...homeworld.multipliers }
+      id: String(planetDef.id || 'sys-0-a'),
+      systemIndex: Number.isFinite(Number(planetDef.systemIndex)) ? Math.max(0, Math.floor(Number(planetDef.systemIndex))) : 0,
+      orbit: typeof planetDef.orbit === 'string' && planetDef.orbit.trim() ? planetDef.orbit.trim() : 'a',
+      name: String(planetDef.name || 'Unknown-1a'),
+      tier: Number.isFinite(Number(planetDef.tier)) && Number(planetDef.tier) >= 1 ? Math.floor(Number(planetDef.tier)) : 1,
+      classification: String(planetDef.classification || 'Tier-1 Rocky Barren'),
+      isStarter: Boolean(planetDef.isStarter),
+      multipliers: {
+        power: finiteMultiplier(planetDef.multipliers && planetDef.multipliers.power, 1),
+        ferrite: finiteMultiplier(planetDef.multipliers && planetDef.multipliers.ferrite, 1),
+        silicates: finiteMultiplier(planetDef.multipliers && planetDef.multipliers.silicates, 1),
+        volatiles: finiteMultiplier(planetDef.multipliers && planetDef.multipliers.volatiles, 1)
       },
-      galaxy,
       resources: {
-        ferrite: 340,
-        silicates: 0,
-        volatiles: 0
+        ferrite: finiteNonNeg(initialResources.ferrite, 0),
+        silicates: finiteNonNeg(initialResources.silicates, 0),
+        volatiles: finiteNonNeg(initialResources.volatiles, 0)
       },
       buildings: {
         solar: 0,
@@ -536,15 +600,62 @@
         volatile_harvester: 0,
         space_elevator: 0
       },
+      elevatorEnabled: true,
+      dropReceiveFilter: {
+        ferrite: true,
+        silicates: true,
+        volatiles: true
+      },
+      activeBuilds: {}
+    };
+  }
+
+  function createSolarStationState() {
+    return {
+      unlocked: false,
+      buildings: {
+        solar_satellites: 0,
+        orbital_storage: 0,
+        shipyard: 0,
+        orbital_drop_pods: 0
+      },
+      resources: {
+        ferrite: 0,
+        silicates: 0,
+        volatiles: 0
+      },
+      activeBuilds: {},
+      dropPodsEnabled: true,
+      dropProgressSeconds: 0,
+      ships: {
+        colony_ship: 0
+      }
+    };
+  }
+
+  function createNewGame(customSeed, nowMs = Date.now()) {
+    const cleaned = normalizeSeed(customSeed);
+    const seed = cleaned.length > 0 ? cleaned : generateRandomSeed();
+    const galaxy = generateGalaxy(seed, { systemCount: 1 });
+    const homeworldDef = galaxy.systems[0].planets[0];
+    const homeworld = createColonizedPlanet(
+      { ...homeworldDef, systemIndex: 0 },
+      { ferrite: 340, silicates: 0, volatiles: 0 }
+    );
+
+    return {
+      version: SAVE_VERSION,
+      seed,
+      galaxy,
+      planets: [homeworld],
+      activePlanetId: homeworld.id,
       tech: {
         silicates_and_storage: false,
         volatiles: false,
         space_elevator: false
       },
-      activeBuilds: {
-        buildings: {},
-        tech: {}
-      },
+      activeTechBuilds: {},
+      solarStation: createSolarStationState(),
       techTabUnlocked: false,
       milestoneWon: false,
       milestoneWonAt: null,
@@ -562,6 +673,83 @@
     };
   }
 
+  function getPlanetById(state, planetId) {
+    if (!state || !Array.isArray(state.planets) || state.planets.length === 0) return null;
+    if (planetId === null || planetId === undefined) return getActivePlanet(state);
+    return state.planets.find((p) => p && p.id === planetId) || null;
+  }
+
+  function getActivePlanet(state) {
+    if (!state || !Array.isArray(state.planets) || state.planets.length === 0) return null;
+    if (state.activePlanetId) {
+      const found = state.planets.find((p) => p && p.id === state.activePlanetId);
+      if (found) return found;
+    }
+    return state.planets[0];
+  }
+
+  function setActivePlanet(state, planetId) {
+    const planet = getPlanetById(state, planetId);
+    if (!planet) return false;
+    state.activePlanetId = planet.id;
+    return true;
+  }
+
+  function resolvePlanet(planetOrState, planetId) {
+    if (!planetOrState || typeof planetOrState !== 'object') return null;
+    if (Array.isArray(planetOrState.planets)) {
+      return planetId !== undefined ? getPlanetById(planetOrState, planetId) : getActivePlanet(planetOrState);
+    }
+    return planetOrState;
+  }
+
+  function ensureSolarStation(state) {
+    if (!state.solarStation || typeof state.solarStation !== 'object') {
+      state.solarStation = createSolarStationState();
+    }
+    const station = state.solarStation;
+    if (!station.buildings || typeof station.buildings !== 'object') {
+      station.buildings = { solar_satellites: 0, orbital_storage: 0, shipyard: 0, orbital_drop_pods: 0 };
+    }
+    if (!station.resources || typeof station.resources !== 'object') {
+      station.resources = { ferrite: 0, silicates: 0, volatiles: 0 };
+    }
+    if (!station.activeBuilds || typeof station.activeBuilds !== 'object') {
+      station.activeBuilds = {};
+    }
+    if (!station.ships || typeof station.ships !== 'object') {
+      station.ships = { colony_ship: 0 };
+    }
+    return station;
+  }
+
+  function ensurePlanetActiveBuilds(planet) {
+    if (!planet.activeBuilds || typeof planet.activeBuilds !== 'object') {
+      planet.activeBuilds = {};
+    }
+    return planet.activeBuilds;
+  }
+
+  function ensureTechBuilds(state) {
+    if (!state.activeTechBuilds || typeof state.activeTechBuilds !== 'object') {
+      state.activeTechBuilds = {};
+    }
+    return state.activeTechBuilds;
+  }
+
+  function unlockSolarStation(state) {
+    if (!state || typeof state !== 'object') return false;
+    const station = ensureSolarStation(state);
+    if (station.unlocked) return false;
+    station.unlocked = true;
+    const orbitalCap = getOrbitalStorageCap(station.buildings.orbital_storage || 0);
+    for (const key of RESOURCE_KEYS) {
+      station.resources[key] = Math.min(orbitalCap, finiteNonNeg(STARTER_ORBITAL_STOCKPILE[key], 0));
+    }
+    station.ships.colony_ship = Math.max(1, Math.floor(finiteNonNeg(station.ships.colony_ship, 0)));
+    return true;
+  }
+
   function parseCheckpointId(raw) {
     if (raw === null || raw === undefined) return null;
     const str = String(raw).trim();
@@ -570,8 +758,9 @@
     return Object.prototype.hasOwnProperty.call(DEV_CHECKPOINTS, id) ? id : null;
   }
 
-  function getRequiredSolarLevel(state, targetDemand) {
-    const rawMult = Number(state && state.planet && state.planet.multipliers && state.planet.multipliers.power);
+  function getRequiredSolarLevel(planetOrState, targetDemand, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
+    const rawMult = Number(planet && planet.multipliers && planet.multipliers.power);
     const powerMult = Number.isFinite(rawMult) && rawMult > 0 ? rawMult : 1;
     const perSolar = BUILDING_DEFS.solar.baseOutput * powerMult;
     const deficit = Math.max(0, finiteNonNeg(targetDemand, 0) - BASE_POWER_SUPPLY);
@@ -582,46 +771,68 @@
   function applyCheckpoint(state, checkpointId, nowMs = Date.now()) {
     const id = parseCheckpointId(checkpointId);
     if (id === null || !state || typeof state !== 'object') return false;
+    const homeworld = state.planets && state.planets[0];
+    if (!homeworld) return false;
 
-    if (id === 1) {
-      state.buildings.ferrite_miner = 3;
-      state.buildings.silicate_extractor = 3;
-      state.buildings.volatile_harvester = 3;
-      state.buildings.storage_depot = 3;
-      state.buildings.space_elevator = 0;
+    if (id === 1 || id === 2) {
+      state.planets = [homeworld];
+      state.activePlanetId = homeworld.id;
+      state.activeTechBuilds = {};
+      state.solarStation = createSolarStationState();
+
+      homeworld.buildings.ferrite_miner = 3;
+      homeworld.buildings.silicate_extractor = 3;
+      homeworld.buildings.volatile_harvester = 3;
+      homeworld.buildings.storage_depot = 3;
+      homeworld.buildings.space_elevator = 0;
+      homeworld.elevatorEnabled = true;
+      homeworld.activeBuilds = {};
 
       const targetDemand =
         3 * BUILDING_DEFS.ferrite_miner.powerDrawPerLevel +
         3 * BUILDING_DEFS.silicate_extractor.powerDrawPerLevel +
         3 * BUILDING_DEFS.volatile_harvester.powerDrawPerLevel +
         BUILDING_DEFS.space_elevator.powerDrawPerLevel;
-      state.buildings.solar = getRequiredSolarLevel(state, targetDemand);
+      homeworld.buildings.solar = getRequiredSolarLevel(homeworld, targetDemand);
 
       for (const techId of TECH_ORDER) {
         state.tech[techId] = true;
       }
       state.techTabUnlocked = true;
 
-      state.activeBuilds = { buildings: {}, tech: {} };
       state.milestoneWon = false;
       state.milestoneWonAt = null;
       state.tickAccumulator = 0;
       state.tickCount = 0;
 
       const elevatorCost = BUILDING_DEFS.space_elevator.getCost(0);
-      const caps = getStorageCaps(state);
+      const caps = getStorageCaps(homeworld);
       if (!state.stats || typeof state.stats !== 'object') {
         state.stats = {};
       }
       for (const key of RESOURCE_KEYS) {
         const amount = Math.min(caps[key], finiteNonNeg(elevatorCost[key], 0));
-        state.resources[key] = amount;
+        homeworld.resources[key] = amount;
         const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
         state.stats[statKey] = amount;
       }
       state.stats.manualClicks = 0;
       state.stats.playTimeSeconds = 0;
       state.lastTickAt = nowMs;
+
+      if (id === 2) {
+        homeworld.buildings.space_elevator = 1;
+        homeworld.elevatorEnabled = true;
+        for (const key of RESOURCE_KEYS) {
+          homeworld.resources[key] = caps[key];
+          const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
+          state.stats[statKey] = caps[key];
+        }
+        state.milestoneWon = true;
+        state.milestoneWonAt = nowMs;
+        unlockSolarStation(state);
+      }
+
       return true;
     }
 
@@ -636,21 +847,9 @@
     return state;
   }
 
-  function ensureActiveBuilds(state) {
-    if (!state.activeBuilds || typeof state.activeBuilds !== 'object') {
-      state.activeBuilds = { buildings: {}, tech: {} };
-    }
-    if (!state.activeBuilds.buildings || typeof state.activeBuilds.buildings !== 'object') {
-      state.activeBuilds.buildings = {};
-    }
-    if (!state.activeBuilds.tech || typeof state.activeBuilds.tech !== 'object') {
-      state.activeBuilds.tech = {};
-    }
-    return state.activeBuilds;
-  }
-
-  function getStorageCaps(state) {
-    const cap = getUnifiedStorageCap(state.buildings.storage_depot || 0);
+  function getStorageCaps(planetOrState, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
+    const cap = getUnifiedStorageCap(planet && planet.buildings ? planet.buildings.storage_depot : 0);
     return {
       ferrite: cap,
       silicates: cap,
@@ -658,28 +857,107 @@
     };
   }
 
-  function getDerivedRates(state) {
-    const caps = getStorageCaps(state);
-    const mult = state.planet.multipliers;
-    const b = state.buildings;
+  function getOrbitalStorageCaps(state) {
+    const station = state && state.solarStation;
+    const level = station && station.buildings ? station.buildings.orbital_storage : 0;
+    const cap = getOrbitalStorageCap(level);
+    return {
+      ferrite: cap,
+      silicates: cap,
+      volatiles: cap
+    };
+  }
 
-    const solarSupply = b.solar * BUILDING_DEFS.solar.baseOutput * mult.power;
+  function getElevatorUpkeepPerTick(level) {
+    const L = Math.max(0, Math.floor(Number(level) || 0));
+    const upkeep = {};
+    for (const key of RESOURCE_KEYS) {
+      const extractorId = RESOURCE_EXTRACTOR_MAP[key];
+      upkeep[key] = ELEVATOR_UPKEEP_RATIO * L * BUILDING_DEFS[extractorId].baseOutput;
+    }
+    return upkeep;
+  }
+
+  function getElevatorLiftCapPerTick(level) {
+    const L = Math.max(0, Math.floor(Number(level) || 0));
+    const liftCap = {};
+    for (const key of RESOURCE_KEYS) {
+      const extractorId = RESOURCE_EXTRACTOR_MAP[key];
+      liftCap[key] = ELEVATOR_LIFT_CAP_RATIO * L * BUILDING_DEFS[extractorId].baseOutput;
+    }
+    return liftCap;
+  }
+
+  /**
+   * Equal-share iterative water-filling allocator.
+   * Distributes totalAvailable equally across positive demand entries, clamping each
+   * entry at its demand and redistributing unused headroom to remaining entries.
+   */
+  function waterFillEqualShare(entries, totalAvailable) {
+    const allocated = {};
+    let remaining = finiteNonNeg(totalAvailable, 0);
+    const active = [];
+
+    for (const entry of entries) {
+      if (!entry || entry.demand <= 1e-12) continue;
+      allocated[entry.id] = 0;
+      active.push({ id: entry.id, rem: entry.demand });
+    }
+
+    while (active.length > 0 && remaining > 1e-12) {
+      const share = remaining / active.length;
+      let anyCapped = false;
+      const nextActive = [];
+
+      for (const item of active) {
+        if (item.rem <= share + 1e-12) {
+          allocated[item.id] += item.rem;
+          remaining = Math.max(0, remaining - item.rem);
+          anyCapped = true;
+        } else {
+          nextActive.push(item);
+        }
+      }
+
+      if (!anyCapped) {
+        for (const item of active) {
+          allocated[item.id] += share;
+        }
+        remaining = 0;
+        break;
+      }
+
+      active.length = 0;
+      for (const item of nextActive) active.push(item);
+    }
+
+    return allocated;
+  }
+
+  function getDerivedRates(planetOrState, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
+    const caps = getStorageCaps(planet);
+    const mult = planet.multipliers;
+    const b = planet.buildings;
+
+    const solarSupply = (b.solar || 0) * BUILDING_DEFS.solar.baseOutput * mult.power;
     const powerSupply = BASE_POWER_SUPPLY + solarSupply;
 
     let powerDemand = 0;
     for (const id of BUILDING_ORDER) {
+      if (id === 'space_elevator' && planet.elevatorEnabled === false) continue;
       powerDemand += (b[id] || 0) * BUILDING_DEFS[id].powerDrawPerLevel;
     }
 
     const gridEfficiency = powerDemand <= 0 ? 1 : Math.min(1, powerSupply / powerDemand);
     const isBrownout = powerDemand > powerSupply + 1e-9;
 
-    const ferriteTricklePerTick = b.ferrite_miner === 0 ? BASE_FERRITE_TRICKLE : 0;
+    const ferriteTricklePerTick = (b.ferrite_miner || 0) === 0 ? BASE_FERRITE_TRICKLE : 0;
 
     const ratesPerTick = {
-      ferrite: ferriteTricklePerTick + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
-      silicates: b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency,
-      volatiles: b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency
+      ferrite: ferriteTricklePerTick + (b.ferrite_miner || 0) * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
+      silicates: (b.silicate_extractor || 0) * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency,
+      volatiles: (b.volatile_harvester || 0) * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency
     };
 
     const rates = {
@@ -689,9 +967,9 @@
     };
 
     const baseRates = {
-      ferrite: (ferriteTricklePerTick + b.ferrite_miner * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite) / TICK_INTERVAL_SECONDS,
-      silicates: (b.silicate_extractor * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates) / TICK_INTERVAL_SECONDS,
-      volatiles: (b.volatile_harvester * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles) / TICK_INTERVAL_SECONDS
+      ferrite: (ferriteTricklePerTick + (b.ferrite_miner || 0) * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite) / TICK_INTERVAL_SECONDS,
+      silicates: ((b.silicate_extractor || 0) * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates) / TICK_INTERVAL_SECONDS,
+      volatiles: ((b.volatile_harvester || 0) * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles) / TICK_INTERVAL_SECONDS
     };
 
     return {
@@ -710,54 +988,219 @@
     };
   }
 
-  function wouldUpgradeExceedPower(state, buildingId, derived = getDerivedRates(state)) {
+  /**
+   * Read-only Space Elevator uplift solver used by both tick() and UI readouts.
+   * Implements exact MILESTONE_2_SPEC equations: cap epsilon, flat upkeep guard,
+   * simultaneous equal-share water-filling across planets for orbFree[r], and
+   * all-or-nothing per-planet status classification.
+   */
+  function computeSpaceElevatorUplift(state) {
+    const station = ensureSolarStation(state);
+    const orbitalCap = getOrbitalStorageCap(station.buildings.orbital_storage || 0);
+    const orbFree = {};
+    const totalLifted = {};
+    for (const key of RESOURCE_KEYS) {
+      orbFree[key] = Math.max(0, orbitalCap - (station.resources[key] || 0));
+      totalLifted[key] = 0;
+    }
+
+    const perPlanet = {};
+    const wantByResource = {};
+    for (const key of RESOURCE_KEYS) wantByResource[key] = [];
+
+    for (const planet of state.planets) {
+      const derived = getDerivedRates(planet);
+      const level = planet.buildings.space_elevator || 0;
+      const upkeep = getElevatorUpkeepPerTick(level);
+      const liftCap = getElevatorLiftCapPerTick(level);
+      const wantLift = { ferrite: 0, silicates: 0, volatiles: 0 };
+      const lifted = { ferrite: 0, silicates: 0, volatiles: 0 };
+      let prelimStatus = 'check';
+
+      if (level < 1) {
+        prelimStatus = 'not_built';
+      } else if (planet.elevatorEnabled === false) {
+        prelimStatus = 'off';
+      } else if (derived.isBrownout) {
+        prelimStatus = 'brownout';
+      } else {
+        let canPayUpkeep = true;
+        for (const key of RESOURCE_KEYS) {
+          if ((planet.resources[key] || 0) + derived.ratesPerTick[key] < upkeep[key] - 1e-9) {
+            canPayUpkeep = false;
+            break;
+          }
+        }
+        if (!canPayUpkeep) {
+          prelimStatus = 'low_upkeep';
+        } else {
+          let anyAtCap = false;
+          for (const key of RESOURCE_KEYS) {
+            const atCap = (planet.resources[key] || 0) >= derived.caps[key] - 1e-6;
+            if (atCap) {
+              anyAtCap = true;
+              const desired = Math.min(liftCap[key], Math.max(0, derived.ratesPerTick[key] - upkeep[key]));
+              wantLift[key] = desired;
+              if (desired > 1e-9) {
+                wantByResource[key].push({ id: planet.id, demand: desired });
+              }
+            }
+          }
+          if (!anyAtCap) {
+            prelimStatus = 'below_cap';
+          }
+        }
+      }
+
+      perPlanet[planet.id] = {
+        planetId: planet.id,
+        level,
+        enabled: planet.elevatorEnabled !== false,
+        derived,
+        upkeep,
+        liftCap,
+        wantLift,
+        lifted,
+        status: prelimStatus
+      };
+    }
+
+    if (station.unlocked) {
+      for (const key of RESOURCE_KEYS) {
+        const demands = wantByResource[key];
+        if (demands.length === 0 || orbFree[key] <= 1e-6) continue;
+        const alloc = waterFillEqualShare(demands, orbFree[key]);
+        for (const pId of Object.keys(alloc)) {
+          const amount = alloc[pId];
+          perPlanet[pId].lifted[key] = amount;
+          totalLifted[key] += amount;
+        }
+      }
+    }
+
+    for (const planet of state.planets) {
+      const entry = perPlanet[planet.id];
+      if (entry.status !== 'check') continue;
+      const liftedSum = RESOURCE_KEYS.reduce((acc, k) => acc + entry.lifted[k], 0);
+      if (liftedSum > 1e-9) {
+        entry.status = 'lifting';
+      } else if (RESOURCE_KEYS.some((k) => entry.wantLift[k] > 1e-9 && orbFree[k] <= 1e-6)) {
+        entry.status = 'orbit_full';
+      } else {
+        entry.status = 'below_cap';
+      }
+    }
+
+    return {
+      perPlanet,
+      totalLifted,
+      orbitalCap,
+      orbFree
+    };
+  }
+
+  function getOrbitalDerivedRates(state) {
+    const station = ensureSolarStation(state);
+    const b = station.buildings;
+    const satelliteSupply = (b.solar_satellites || 0) * STATION_BUILDING_DEFS.solar_satellites.baseOutput;
+    const powerSupply = BASE_STATION_POWER_SUPPLY + satelliteSupply;
+    let powerDemand = 0;
+    for (const id of STATION_BUILDING_ORDER) {
+      const def = STATION_BUILDING_DEFS[id];
+      powerDemand += (b[id] || 0) * def.powerDrawPerLevel;
+    }
+    const gridEfficiency = powerDemand <= 0 ? 1 : Math.min(1, powerSupply / powerDemand);
+    const isBrownout = powerDemand > powerSupply + 1e-9;
+    const uplift = computeSpaceElevatorUplift(state);
+
+    return {
+      cap: uplift.orbitalCap,
+      caps: {
+        ferrite: uplift.orbitalCap,
+        silicates: uplift.orbitalCap,
+        volatiles: uplift.orbitalCap
+      },
+      basePowerSupply: BASE_STATION_POWER_SUPPLY,
+      satelliteSupply,
+      powerSupply,
+      powerDemand,
+      powerNet: powerSupply - powerDemand,
+      gridEfficiency,
+      isBrownout,
+      inflowPerTick: uplift.totalLifted,
+      planetUplifts: uplift.perPlanet
+    };
+  }
+
+  function setSpaceElevatorEnabled(state, enabled, planetId, nowMs = Date.now()) {
+    const planet = resolvePlanet(state, planetId);
+    if (!planet) return false;
+    planet.elevatorEnabled = Boolean(enabled);
+    maybeCompleteMilestone(state, nowMs);
+    return true;
+  }
+
+  function wouldUpgradeExceedPower(planetOrState, buildingId, derived, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
+    if (!planet) return false;
     const def = BUILDING_DEFS[buildingId];
     if (!def || def.powerDrawPerLevel <= 0) return false;
-    const level = state.buildings[buildingId] || 0;
+    const level = planet.buildings[buildingId] || 0;
     if (level >= def.maxLevel) return false;
+    if (buildingId === 'space_elevator' && level >= 1 && planet.elevatorEnabled === false) {
+      return false;
+    }
+    const d = derived || getDerivedRates(planet);
     let pendingDraw = 0;
-    const activeBuildings = state.activeBuilds && state.activeBuilds.buildings;
+    const activeBuildings = planet.activeBuilds;
     if (activeBuildings && typeof activeBuildings === 'object') {
       for (const bId of Object.keys(activeBuildings)) {
         if (bId === buildingId) continue;
+        if (bId === 'space_elevator' && (planet.buildings.space_elevator || 0) >= 1 && planet.elevatorEnabled === false) {
+          continue;
+        }
         const activeDef = BUILDING_DEFS[bId];
         if (activeDef && activeDef.powerDrawPerLevel > 0) {
           pendingDraw += activeDef.powerDrawPerLevel;
         }
       }
     }
-    return derived.powerDemand + pendingDraw + def.powerDrawPerLevel > derived.powerSupply + 1e-9;
+    return d.powerDemand + pendingDraw + def.powerDrawPerLevel > d.powerSupply + 1e-9;
   }
 
-  function getBuildingCost(state, buildingId) {
+  function getBuildingCost(planetOrState, buildingId, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
     const def = BUILDING_DEFS[buildingId];
-    if (!def) return null;
-    const level = state.buildings[buildingId] || 0;
+    if (!planet || !def) return null;
+    const level = planet.buildings[buildingId] || 0;
     if (level >= def.maxLevel) return null;
     return def.getCost(level);
   }
 
-  function getBuildingDuration(state, buildingId) {
+  function getBuildingDuration(planetOrState, buildingId, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
     const def = BUILDING_DEFS[buildingId];
-    if (!def) return 0;
-    const level = state.buildings[buildingId] || 0;
+    if (!planet || !def) return 0;
+    const level = planet.buildings[buildingId] || 0;
     if (level >= def.maxLevel) return 0;
     return def.getDuration(level);
   }
 
-  function canAfford(state, cost) {
-    if (!cost) return false;
+  function canAfford(target, cost) {
+    if (!target || !cost) return false;
+    const resources = target.resources || (Array.isArray(target.planets) ? getActivePlanet(target).resources : null);
+    if (!resources) return false;
     for (const key of Object.keys(cost)) {
-      if ((state.resources[key] || 0) + 1e-9 < cost[key]) {
+      if ((resources[key] || 0) + 1e-9 < cost[key]) {
         return false;
       }
     }
     return true;
   }
 
-  function spendResources(state, cost) {
+  function spendResources(resources, cost) {
     for (const key of Object.keys(cost)) {
-      state.resources[key] = Math.max(0, (state.resources[key] || 0) - cost[key]);
+      resources[key] = Math.max(0, (resources[key] || 0) - cost[key]);
     }
   }
 
@@ -769,32 +1212,86 @@
     return Boolean(state.tech[def.requiresTech]);
   }
 
-  function canUpgradeBuilding(state, buildingId, unlockAll = false) {
+  function canUpgradeBuilding(state, buildingId, unlockAll = false, planetId) {
     const def = BUILDING_DEFS[buildingId];
-    if (!def) return false;
+    const planet = resolvePlanet(state, planetId);
+    if (!def || !planet) return false;
     if (!isBuildingUnlocked(state, buildingId, unlockAll)) return false;
-    const active = ensureActiveBuilds(state);
-    if (active.buildings[buildingId]) return false;
-    const level = state.buildings[buildingId] || 0;
+    const active = ensurePlanetActiveBuilds(planet);
+    if (active[buildingId]) return false;
+    const level = planet.buildings[buildingId] || 0;
     if (level >= def.maxLevel) return false;
     const cost = def.getCost(level);
-    return canAfford(state, cost);
+    return canAfford(planet, cost);
   }
 
   /**
-   * Starts a building upgrade timer. Resources are spent immediately;
-   * building level and production rate stay at the previous level until complete.
+   * Starts a building upgrade timer on the specified (or active) planet.
+   * Resources are spent immediately; building level stays at the previous level until complete.
    */
-  function startBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false) {
-    if (!canUpgradeBuilding(state, buildingId, unlockAll)) return false;
-    const level = state.buildings[buildingId] || 0;
+  function startBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false, planetId) {
+    const planet = resolvePlanet(state, planetId);
+    if (!planet || !canUpgradeBuilding(state, buildingId, unlockAll, planet.id)) return false;
+    const level = planet.buildings[buildingId] || 0;
     const def = BUILDING_DEFS[buildingId];
     const cost = def.getCost(level);
     const duration = def.getDuration(level);
-    spendResources(state, cost);
+    spendResources(planet.resources, cost);
 
-    const active = ensureActiveBuilds(state);
-    active.buildings[buildingId] = {
+    const active = ensurePlanetActiveBuilds(planet);
+    active[buildingId] = {
+      progress: 0,
+      duration,
+      targetLevel: level + 1
+    };
+
+    state.lastTickAt = nowMs;
+    return true;
+  }
+
+  function getStationBuildingCost(state, buildingId) {
+    const def = STATION_BUILDING_DEFS[buildingId];
+    if (!def) return null;
+    const station = ensureSolarStation(state);
+    const level = station.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return null;
+    return def.getCost(level);
+  }
+
+  function getStationBuildingDuration(state, buildingId) {
+    const def = STATION_BUILDING_DEFS[buildingId];
+    if (!def) return 0;
+    const station = ensureSolarStation(state);
+    const level = station.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return 0;
+    return def.getDuration(level);
+  }
+
+  function canUpgradeStationBuilding(state, buildingId, unlockAll = false) {
+    const def = STATION_BUILDING_DEFS[buildingId];
+    if (!def) return false;
+    const station = ensureSolarStation(state);
+    if (!station.unlocked && !unlockAll) return false;
+    if (def.requiresTech && !unlockAll && !state.tech[def.requiresTech]) return false;
+    if (station.activeBuilds[buildingId]) return false;
+    const level = station.buildings[buildingId] || 0;
+    if (level >= def.maxLevel) return false;
+    return canAfford(station, def.getCost(level));
+  }
+
+  /**
+   * Starts a Solar Station construction upgrade paid strictly from Orbital Storage.
+   */
+  function startStationBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false) {
+    if (!canUpgradeStationBuilding(state, buildingId, unlockAll)) return false;
+    const station = ensureSolarStation(state);
+    const def = STATION_BUILDING_DEFS[buildingId];
+    const level = station.buildings[buildingId] || 0;
+    const cost = def.getCost(level);
+    const duration = def.getDuration(level);
+    spendResources(station.resources, cost);
+
+    station.activeBuilds[buildingId] = {
       progress: 0,
       duration,
       targetLevel: level + 1
@@ -810,8 +1307,8 @@
     if (unlockAll) return true;
     if (def.requiresTech && !state.tech[def.requiresTech]) return false;
     if (def.requiresBuilding) {
-      const current = state.buildings[def.requiresBuilding.id] || 0;
-      if (current < def.requiresBuilding.level) return false;
+      const met = state.planets.some((p) => (p.buildings[def.requiresBuilding.id] || 0) >= def.requiresBuilding.level);
+      if (!met) return false;
     }
     return true;
   }
@@ -820,23 +1317,26 @@
     const def = TECH_DEFS[techId];
     if (!def) return false;
     if (state.tech[techId]) return false;
-    const active = ensureActiveBuilds(state);
-    if (active.tech[techId]) return false;
+    const activeTech = ensureTechBuilds(state);
+    if (activeTech[techId]) return false;
     if (!isTechPrereqMet(state, techId, unlockAll)) return false;
-    return canAfford(state, def.cost);
+    const activePlanet = getActivePlanet(state);
+    return canAfford(activePlanet, def.cost);
   }
 
   /**
-   * Starts a tech research timer. Resources are spent immediately;
-   * downstream unlocks activate only when progress reaches duration.
+   * Starts a tech research timer. Downstream unlocks activate only when progress reaches duration.
    */
   function startTechResearch(state, techId, nowMs = Date.now(), unlockAll = false) {
     if (!canResearchTech(state, techId, unlockAll)) return false;
     const def = TECH_DEFS[techId];
-    spendResources(state, def.cost);
+    const activePlanet = getActivePlanet(state);
+    if (Object.keys(def.cost).length > 0 && activePlanet) {
+      spendResources(activePlanet.resources, def.cost);
+    }
 
-    const active = ensureActiveBuilds(state);
-    active.tech[techId] = {
+    const activeTech = ensureTechBuilds(state);
+    activeTech[techId] = {
       progress: 0,
       duration: def.duration
     };
@@ -846,34 +1346,51 @@
   }
 
   function maybeCompleteMilestone(state, nowMs) {
-    if (state.milestoneWon || state.buildings.space_elevator < 1) return;
-    const derived = getDerivedRates(state);
+    const homeworld = state.planets && state.planets[0];
+    if (state.milestoneWon || !homeworld) return;
+    if ((homeworld.buildings.space_elevator || 0) < 1 || homeworld.elevatorEnabled === false) return;
+    const derived = getDerivedRates(homeworld);
     if (derived.gridEfficiency >= 1 - 1e-9) {
       state.milestoneWon = true;
       state.milestoneWonAt = nowMs;
+      unlockSolarStation(state);
     }
   }
 
-  function completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs) {
-    for (const bId of Object.keys(active.buildings)) {
-      const job = active.buildings[bId];
-      if (job.progress >= job.duration - 1e-9) {
-        state.buildings[bId] = job.targetLevel;
-        delete active.buildings[bId];
-        completedBuildings.push({ id: bId, level: state.buildings[bId] });
-        if (state.buildings.ferrite_miner >= 3) {
-          state.techTabUnlocked = true;
+  function completeFinishedJobs(state, completedBuildings, completedTechs, completedStationBuildings, nowMs) {
+    for (const planet of state.planets) {
+      const active = ensurePlanetActiveBuilds(planet);
+      for (const bId of Object.keys(active)) {
+        const job = active[bId];
+        if (job.progress >= job.duration - 1e-9) {
+          planet.buildings[bId] = job.targetLevel;
+          delete active[bId];
+          completedBuildings.push({ planetId: planet.id, id: bId, level: planet.buildings[bId] });
+          if (planet.buildings.ferrite_miner >= 3) {
+            state.techTabUnlocked = true;
+          }
         }
       }
     }
 
-    for (const tId of Object.keys(active.tech)) {
-      const job = active.tech[tId];
+    const activeTech = ensureTechBuilds(state);
+    for (const tId of Object.keys(activeTech)) {
+      const job = activeTech[tId];
       if (job.progress >= job.duration - 1e-9) {
         state.tech[tId] = true;
         state.techTabUnlocked = true;
-        delete active.tech[tId];
+        delete activeTech[tId];
         completedTechs.push({ id: tId });
+      }
+    }
+
+    const station = ensureSolarStation(state);
+    for (const bId of Object.keys(station.activeBuilds)) {
+      const job = station.activeBuilds[bId];
+      if (job.progress >= job.duration - 1e-9) {
+        station.buildings[bId] = job.targetLevel;
+        delete station.activeBuilds[bId];
+        completedStationBuildings.push({ id: bId, level: station.buildings[bId] });
       }
     }
 
@@ -881,15 +1398,17 @@
   }
 
   /**
-   * Advances build/research timers continuously while executing discrete
-   * 5-second economy ticks via a persistent tickAccumulator (no step-count truncation).
-   * Each active build/research gains +1 progress per in-game second.
+   * Advances planet, tech, and Solar Station build timers continuously while executing
+   * discrete 5-second economy ticks (production -> simultaneous Space Elevator uplift).
    */
   function tick(state, dtSeconds, nowMs = Date.now()) {
-    const active = ensureActiveBuilds(state);
+    const station = ensureSolarStation(state);
+    const activeTech = ensureTechBuilds(state);
     const gained = { ferrite: 0, silicates: 0, volatiles: 0 };
+    const liftedTotals = { ferrite: 0, silicates: 0, volatiles: 0 };
     const completedBuildings = [];
     const completedTechs = [];
+    const completedStationBuildings = [];
 
     state.tickAccumulator = finiteNonNeg(state.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
     if (state.tickAccumulator >= TICK_INTERVAL_SECONDS - 1e-9) {
@@ -899,25 +1418,30 @@
 
     if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
       state.lastTickAt = nowMs;
-      return { gained, completedBuildings, completedTechs };
+      return { gained, lifted: liftedTotals, completedBuildings, completedTechs, completedStationBuildings };
     }
 
     let remaining = dtSeconds;
 
     while (remaining > 1e-9) {
-      completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs);
+      completeFinishedJobs(state, completedBuildings, completedTechs, completedStationBuildings, nowMs);
 
       const timeToNextTick = TICK_INTERVAL_SECONDS - state.tickAccumulator;
       let timeToNextCompletion = Infinity;
 
-      for (const bId of Object.keys(active.buildings)) {
-        const job = active.buildings[bId];
-        const left = job.duration - job.progress;
+      for (const planet of state.planets) {
+        const active = ensurePlanetActiveBuilds(planet);
+        for (const bId of Object.keys(active)) {
+          const left = active[bId].duration - active[bId].progress;
+          if (left < timeToNextCompletion) timeToNextCompletion = left;
+        }
+      }
+      for (const tId of Object.keys(activeTech)) {
+        const left = activeTech[tId].duration - activeTech[tId].progress;
         if (left < timeToNextCompletion) timeToNextCompletion = left;
       }
-      for (const tId of Object.keys(active.tech)) {
-        const job = active.tech[tId];
-        const left = job.duration - job.progress;
+      for (const bId of Object.keys(station.activeBuilds)) {
+        const left = station.activeBuilds[bId].duration - station.activeBuilds[bId].progress;
         if (left < timeToNextCompletion) timeToNextCompletion = left;
       }
 
@@ -925,11 +1449,17 @@
       if (stepDt <= 1e-12) break;
 
       state.stats.playTimeSeconds = (state.stats.playTimeSeconds || 0) + stepDt;
-      for (const bId of Object.keys(active.buildings)) {
-        active.buildings[bId].progress += stepDt;
+      for (const planet of state.planets) {
+        const active = ensurePlanetActiveBuilds(planet);
+        for (const bId of Object.keys(active)) {
+          active[bId].progress += stepDt;
+        }
       }
-      for (const tId of Object.keys(active.tech)) {
-        active.tech[tId].progress += stepDt;
+      for (const tId of Object.keys(activeTech)) {
+        activeTech[tId].progress += stepDt;
+      }
+      for (const bId of Object.keys(station.activeBuilds)) {
+        station.activeBuilds[bId].progress += stepDt;
       }
 
       state.tickAccumulator += stepDt;
@@ -940,27 +1470,54 @@
         state.tickAccumulator = nextAcc < 1e-9 ? 0 : nextAcc;
         state.tickCount += 1;
 
-        const derived = getDerivedRates(state);
-        for (const key of RESOURCE_KEYS) {
-          const delta = derived.ratesPerTick[key];
-          if (delta <= 0) continue;
-          const before = state.resources[key];
-          const after = Math.min(derived.caps[key], before + delta);
-          const actual = Math.max(0, after - before);
-          state.resources[key] = after;
-          gained[key] += actual;
-          const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
-          state.stats[statKey] = (state.stats[statKey] || 0) + actual;
+        const uplift = computeSpaceElevatorUplift(state);
+
+        for (const planet of state.planets) {
+          const entry = uplift.perPlanet[planet.id];
+          const derived = entry.derived;
+          const liftedSum = RESOURCE_KEYS.reduce((acc, k) => acc + entry.lifted[k], 0);
+
+          if (station.unlocked && liftedSum > 1e-9) {
+            for (const key of RESOURCE_KEYS) {
+              const before = planet.resources[key] || 0;
+              const P = derived.ratesPerTick[key];
+              const U = entry.upkeep[key];
+              const lifted = entry.lifted[key];
+              const surplus = P - U - lifted;
+              if (lifted > 0) {
+                station.resources[key] = Math.min(uplift.orbitalCap, (station.resources[key] || 0) + lifted);
+                liftedTotals[key] += lifted;
+              }
+              const after = Math.min(derived.caps[key], Math.max(0, before + surplus));
+              planet.resources[key] = after;
+              const produced = Math.max(0, (after - before) + lifted);
+              gained[key] += produced;
+              const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
+              state.stats[statKey] = (state.stats[statKey] || 0) + produced;
+            }
+          } else {
+            for (const key of RESOURCE_KEYS) {
+              const delta = derived.ratesPerTick[key];
+              if (delta <= 0) continue;
+              const before = planet.resources[key] || 0;
+              const after = Math.min(derived.caps[key], before + delta);
+              const actual = Math.max(0, after - before);
+              planet.resources[key] = after;
+              gained[key] += actual;
+              const statKey = 'total' + key[0].toUpperCase() + key.slice(1);
+              state.stats[statKey] = (state.stats[statKey] || 0) + actual;
+            }
+          }
         }
       }
 
-      completeFinishedJobs(state, active, completedBuildings, completedTechs, nowMs);
+      completeFinishedJobs(state, completedBuildings, completedTechs, completedStationBuildings, nowMs);
     }
 
     maybeCompleteMilestone(state, nowMs);
 
     state.lastTickAt = nowMs;
-    return { gained, completedBuildings, completedTechs };
+    return { gained, lifted: liftedTotals, completedBuildings, completedTechs, completedStationBuildings };
   }
 
   function simulateOfflineProgress(state, nowMs = Date.now(), maxOfflineSeconds = MAX_OFFLINE_SECONDS) {
@@ -974,8 +1531,10 @@
         elapsedSec: 0,
         capped: false,
         gained: { ferrite: 0, silicates: 0, volatiles: 0 },
+        lifted: { ferrite: 0, silicates: 0, volatiles: 0 },
         completedBuildings: [],
-        completedTechs: []
+        completedTechs: [],
+        completedStationBuildings: []
       };
     }
 
@@ -984,8 +1543,10 @@
       elapsedSec,
       capped,
       gained: result.gained,
+      lifted: result.lifted,
       completedBuildings: result.completedBuildings,
-      completedTechs: result.completedTechs
+      completedTechs: result.completedTechs,
+      completedStationBuildings: result.completedStationBuildings
     };
   }
 
@@ -1000,188 +1561,239 @@
     return Math.max(0.1, Math.min(10, n));
   }
 
-  function readSaveField(map, id) {
-    if (map[id] !== undefined) return map[id];
-    return id === 'space_elevator' ? map.orbital_beacon : undefined;
-  }
-
   function isFutureSaveVersion(raw) {
     if (!raw || typeof raw !== 'object') return false;
     const version = Number(raw.version);
     return Number.isFinite(version) && version > SAVE_VERSION;
   }
 
-  function sanitizeGalaxy(rawGalaxy, fallbackGalaxy, loadedPlanet) {
-    if (rawGalaxy && typeof rawGalaxy === 'object' && Array.isArray(rawGalaxy.systems) && rawGalaxy.systems.length > 0) {
-      const sanitizedSystems = [];
-      for (let sIdx = 0; sIdx < rawGalaxy.systems.length; sIdx++) {
-        const rawSys = rawGalaxy.systems[sIdx];
-        if (!rawSys || typeof rawSys !== 'object' || !Array.isArray(rawSys.planets) || rawSys.planets.length === 0) {
-          continue;
-        }
-        const sysIndexVal = Number(rawSys.index);
-        const index = Number.isFinite(sysIndexVal) && sysIndexVal >= 0 ? Math.floor(sysIndexVal) : sIdx;
-        const sysTierVal = Number(rawSys.tier);
-        const sysTier = Number.isFinite(sysTierVal) && sysTierVal >= 1 ? Math.floor(sysTierVal) : 1;
-        const sysName = String(rawSys.name || fallbackGalaxy.systems[0].name);
-        const sysIsStarter = Boolean(rawSys.isStarter);
-        const planets = [];
-        for (let pIdx = 0; pIdx < rawSys.planets.length; pIdx++) {
-          const rawP = rawSys.planets[pIdx];
-          if (!rawP || typeof rawP !== 'object' || !rawP.multipliers || typeof rawP.multipliers !== 'object') {
-            continue;
-          }
-          const orbit = typeof rawP.orbit === 'string' && rawP.orbit.trim()
-            ? rawP.orbit.trim()
-            : (PLANET_ORBITS[pIdx] || String(pIdx));
-          const pTierVal = Number(rawP.tier);
-          const pTier = Number.isFinite(pTierVal) && pTierVal >= 1 ? Math.floor(pTierVal) : sysTier;
-          planets.push({
-            id: String(rawP.id || `sys-${index}-${orbit}`),
-            orbit,
-            name: String(rawP.name || `${sysName}${orbit}`),
-            tier: pTier,
-            classification: String(rawP.classification || (pTier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${pTier} World`)),
-            isStarter: Boolean(rawP.isStarter),
-            multipliers: {
-              power: finiteMultiplier(rawP.multipliers.power, 1),
-              ferrite: finiteMultiplier(rawP.multipliers.ferrite, 1),
-              silicates: finiteMultiplier(rawP.multipliers.silicates, 1),
-              volatiles: finiteMultiplier(rawP.multipliers.volatiles, 1)
-            }
-          });
-        }
-        if (planets.length > 0) {
-          sanitizedSystems.push({
-            id: String(rawSys.id || `sys-${index}`),
-            index,
-            name: sysName,
-            tier: sysTier,
-            isStarter: sysIsStarter,
-            planets
-          });
-        }
+  function sanitizeGalaxyStrict(rawGalaxy, normalizedSeed) {
+    if (!rawGalaxy || typeof rawGalaxy !== 'object' || !Array.isArray(rawGalaxy.systems) || rawGalaxy.systems.length === 0) {
+      return null;
+    }
+    const sanitizedSystems = [];
+    for (let sIdx = 0; sIdx < rawGalaxy.systems.length; sIdx++) {
+      const rawSys = rawGalaxy.systems[sIdx];
+      if (!rawSys || typeof rawSys !== 'object' || !Array.isArray(rawSys.planets) || rawSys.planets.length === 0) {
+        return null;
       }
-      if (sanitizedSystems.length > 0) {
-        return {
-          seed: fallbackGalaxy.seed,
-          systems: sanitizedSystems
+      const sysIndexVal = Number(rawSys.index);
+      const index = Number.isFinite(sysIndexVal) && sysIndexVal >= 0 ? Math.floor(sysIndexVal) : sIdx;
+      const sysTierVal = Number(rawSys.tier);
+      const sysTier = Number.isFinite(sysTierVal) && sysTierVal >= 1 ? Math.floor(sysTierVal) : 1;
+      const sysName = String(rawSys.name || `System-${index}`);
+      const sysIsStarter = Boolean(rawSys.isStarter);
+      const planets = [];
+      for (let pIdx = 0; pIdx < rawSys.planets.length; pIdx++) {
+        const rawP = rawSys.planets[pIdx];
+        if (!rawP || typeof rawP !== 'object' || !rawP.multipliers || typeof rawP.multipliers !== 'object') {
+          return null;
+        }
+        const orbit = typeof rawP.orbit === 'string' && rawP.orbit.trim()
+          ? rawP.orbit.trim()
+          : (PLANET_ORBITS[pIdx] || String(pIdx));
+        const pTierVal = Number(rawP.tier);
+        const pTier = Number.isFinite(pTierVal) && pTierVal >= 1 ? Math.floor(pTierVal) : sysTier;
+        planets.push({
+          id: String(rawP.id || `sys-${index}-${orbit}`),
+          orbit,
+          name: String(rawP.name || `${sysName}${orbit}`),
+          tier: pTier,
+          classification: String(rawP.classification || (pTier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${pTier} World`)),
+          isStarter: Boolean(rawP.isStarter),
+          multipliers: {
+            power: finiteMultiplier(rawP.multipliers.power, 1),
+            ferrite: finiteMultiplier(rawP.multipliers.ferrite, 1),
+            silicates: finiteMultiplier(rawP.multipliers.silicates, 1),
+            volatiles: finiteMultiplier(rawP.multipliers.volatiles, 1)
+          }
+        });
+      }
+      sanitizedSystems.push({
+        id: String(rawSys.id || `sys-${index}`),
+        index,
+        name: sysName,
+        tier: sysTier,
+        isStarter: sysIsStarter,
+        planets
+      });
+    }
+    return {
+      seed: normalizedSeed,
+      systems: sanitizedSystems
+    };
+  }
+
+  function sanitizeActiveBuildingJobs(rawJobs, currentBuildings, defs, order) {
+    const clean = {};
+    if (!rawJobs || typeof rawJobs !== 'object') return clean;
+    for (const id of order) {
+      const def = defs[id];
+      const job = rawJobs[id];
+      if (!def || !job || typeof job !== 'object') continue;
+      const duration = Number(job.duration);
+      const targetLevel = Number(job.targetLevel);
+      const progress = finiteNonNeg(job.progress, 0);
+      if (
+        currentBuildings[id] < def.maxLevel &&
+        Number.isFinite(duration) && duration > 0 &&
+        Number.isFinite(targetLevel) && Math.floor(targetLevel) > currentBuildings[id]
+      ) {
+        clean[id] = {
+          progress: Math.min(duration, progress),
+          duration,
+          targetLevel: currentBuildings[id] + 1
         };
       }
     }
-
-    // Legacy v1 saves without galaxy: keep generated system and sync homeworld to loaded planet
-    if (fallbackGalaxy && fallbackGalaxy.systems && fallbackGalaxy.systems[0] && fallbackGalaxy.systems[0].planets[0]) {
-      const hw = fallbackGalaxy.systems[0].planets[0];
-      hw.name = loadedPlanet.name;
-      hw.tier = loadedPlanet.tier;
-      hw.classification = loadedPlanet.classification;
-      hw.multipliers = { ...loadedPlanet.multipliers };
-    }
-    return fallbackGalaxy;
+    return clean;
   }
 
   function validateLoadedState(raw, nowMs = Date.now()) {
     if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) {
       return null;
     }
+    const seed = normalizeSeed(raw.seed);
     if (
-      !raw.seed ||
-      !raw.planet || typeof raw.planet !== 'object' ||
-      !raw.planet.multipliers || typeof raw.planet.multipliers !== 'object' ||
-      !raw.resources || typeof raw.resources !== 'object' ||
-      !raw.buildings || typeof raw.buildings !== 'object' ||
-      !raw.tech || typeof raw.tech !== 'object'
+      !seed ||
+      !Array.isArray(raw.planets) || raw.planets.length === 0 ||
+      !raw.tech || typeof raw.tech !== 'object' ||
+      !raw.solarStation || typeof raw.solarStation !== 'object' ||
+      !raw.solarStation.buildings || typeof raw.solarStation.buildings !== 'object' ||
+      !raw.solarStation.resources || typeof raw.solarStation.resources !== 'object'
     ) {
       return null;
     }
-    const createdAt = finiteNonNeg(raw.createdAt, nowMs) || nowMs;
-    const base = createNewGame(raw.seed, createdAt);
-    const tierVal = Number(raw.planet.tier);
-    base.planet = {
-      name: String(raw.planet.name || base.planet.name),
-      tier: Number.isFinite(tierVal) && tierVal >= 1 ? Math.floor(tierVal) : 1,
-      classification: String(raw.planet.classification || 'Tier-1 Rocky Barren'),
-      multipliers: {
-        power: finiteMultiplier(raw.planet.multipliers.power, 1),
-        ferrite: finiteMultiplier(raw.planet.multipliers.ferrite, 1),
-        silicates: finiteMultiplier(raw.planet.multipliers.silicates, 1),
-        volatiles: finiteMultiplier(raw.planet.multipliers.volatiles, 1)
+
+    const galaxy = sanitizeGalaxyStrict(raw.galaxy, seed);
+    if (!galaxy) return null;
+
+    const planets = [];
+    for (let i = 0; i < raw.planets.length; i++) {
+      const rawP = raw.planets[i];
+      if (
+        !rawP || typeof rawP !== 'object' ||
+        typeof rawP.id !== 'string' || !rawP.id.trim() ||
+        !rawP.multipliers || typeof rawP.multipliers !== 'object' ||
+        !rawP.resources || typeof rawP.resources !== 'object' ||
+        !rawP.buildings || typeof rawP.buildings !== 'object'
+      ) {
+        return null;
       }
-    };
-    base.galaxy = sanitizeGalaxy(raw.galaxy, base.galaxy, base.planet);
-    for (const key of RESOURCE_KEYS) {
-      base.resources[key] = finiteNonNeg(raw.resources[key], 0);
+      const pTierVal = Number(rawP.tier);
+      const pTier = Number.isFinite(pTierVal) && pTierVal >= 1 ? Math.floor(pTierVal) : 1;
+      const sysIdxVal = Number(rawP.systemIndex);
+      const orbit = typeof rawP.orbit === 'string' && rawP.orbit.trim() ? rawP.orbit.trim() : (PLANET_ORBITS[i] || String(i));
+      const planet = createColonizedPlanet({
+        id: rawP.id.trim(),
+        systemIndex: Number.isFinite(sysIdxVal) && sysIdxVal >= 0 ? Math.floor(sysIdxVal) : 0,
+        orbit,
+        name: String(rawP.name || `${galaxy.systems[0].name}${orbit}`),
+        tier: pTier,
+        classification: String(rawP.classification || (pTier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${pTier} World`)),
+        isStarter: Boolean(rawP.isStarter),
+        multipliers: {
+          power: finiteMultiplier(rawP.multipliers.power, 1),
+          ferrite: finiteMultiplier(rawP.multipliers.ferrite, 1),
+          silicates: finiteMultiplier(rawP.multipliers.silicates, 1),
+          volatiles: finiteMultiplier(rawP.multipliers.volatiles, 1)
+        }
+      }, rawP.resources);
+
+      for (const id of BUILDING_ORDER) {
+        const def = BUILDING_DEFS[id];
+        const rawVal = Number(rawP.buildings[id]);
+        const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+        planet.buildings[id] = Math.min(def.maxLevel === Infinity ? 999 : def.maxLevel, val);
+      }
+      planet.elevatorEnabled = rawP.elevatorEnabled !== undefined ? Boolean(rawP.elevatorEnabled) : true;
+      const rawFilter = rawP.dropReceiveFilter && typeof rawP.dropReceiveFilter === 'object' ? rawP.dropReceiveFilter : {};
+      for (const key of RESOURCE_KEYS) {
+        planet.dropReceiveFilter[key] = rawFilter[key] !== undefined ? Boolean(rawFilter[key]) : true;
+      }
+      planet.activeBuilds = sanitizeActiveBuildingJobs(rawP.activeBuilds, planet.buildings, BUILDING_DEFS, BUILDING_ORDER);
+      planets.push(planet);
     }
-    for (const id of BUILDING_ORDER) {
-      const def = BUILDING_DEFS[id];
-      const rawField = readSaveField(raw.buildings, id);
-      const rawVal = Number(rawField);
-      const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
-      base.buildings[id] = Math.min(def.maxLevel === Infinity ? 999 : def.maxLevel, val);
-    }
+
+    const tech = {};
     for (const id of TECH_ORDER) {
-      const rawTech = readSaveField(raw.tech, id);
-      base.tech[id] = Boolean(rawTech);
+      tech[id] = Boolean(raw.tech[id]);
     }
-    // Restore active parallel construction / research timers
-    if (raw.activeBuilds && typeof raw.activeBuilds === 'object') {
-      if (raw.activeBuilds.buildings && typeof raw.activeBuilds.buildings === 'object') {
-        for (const id of BUILDING_ORDER) {
-          const def = BUILDING_DEFS[id];
-          const job = readSaveField(raw.activeBuilds.buildings, id);
-          if (!job || typeof job !== 'object') continue;
-          const duration = Number(job.duration);
-          const targetLevel = Number(job.targetLevel);
-          const progress = finiteNonNeg(job.progress, 0);
-          if (
-            base.buildings[id] < def.maxLevel &&
-            Number.isFinite(duration) && duration > 0 &&
-            Number.isFinite(targetLevel) && Math.floor(targetLevel) > base.buildings[id]
-          ) {
-            base.activeBuilds.buildings[id] = {
-              progress: Math.min(duration, progress),
-              duration,
-              targetLevel: base.buildings[id] + 1
-            };
-          }
-        }
-      }
-      if (raw.activeBuilds.tech && typeof raw.activeBuilds.tech === 'object') {
-        for (const id of TECH_ORDER) {
-          const job = readSaveField(raw.activeBuilds.tech, id);
-          if (!job || typeof job !== 'object') continue;
-          const duration = Number(job.duration);
-          const progress = finiteNonNeg(job.progress, 0);
-          if (Number.isFinite(duration) && duration > 0 && !base.tech[id]) {
-            base.activeBuilds.tech[id] = {
-              progress: Math.min(duration, progress),
-              duration
-            };
-          }
+    const activeTechBuilds = {};
+    if (raw.activeTechBuilds && typeof raw.activeTechBuilds === 'object') {
+      for (const id of TECH_ORDER) {
+        const job = raw.activeTechBuilds[id];
+        if (!job || typeof job !== 'object') continue;
+        const duration = Number(job.duration);
+        const progress = finiteNonNeg(job.progress, 0);
+        if (Number.isFinite(duration) && duration > 0 && !tech[id]) {
+          activeTechBuilds[id] = {
+            progress: Math.min(duration, progress),
+            duration
+          };
         }
       }
     }
-    base.techTabUnlocked = Boolean(raw.techTabUnlocked) || base.buildings.ferrite_miner >= 3;
-    base.milestoneWon = Boolean(raw.milestoneWon);
-    const wonAt = Number(raw.milestoneWonAt);
-    base.milestoneWonAt = raw.milestoneWonAt !== null && raw.milestoneWonAt !== undefined && Number.isFinite(wonAt) && wonAt > 0
-      ? wonAt
-      : null;
-    const rawAcc = finiteNonNeg(raw.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
-    base.tickAccumulator = rawAcc >= TICK_INTERVAL_SECONDS - 1e-9 ? 0 : rawAcc;
-    base.tickCount = Math.floor(finiteNonNeg(raw.tickCount, 0));
-    const rawStats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
-    base.stats = {
-      totalFerrite: finiteNonNeg(rawStats.totalFerrite, 0),
-      totalSilicates: finiteNonNeg(rawStats.totalSilicates, 0),
-      totalVolatiles: finiteNonNeg(rawStats.totalVolatiles, 0),
-      manualClicks: Math.floor(finiteNonNeg(rawStats.manualClicks, 0)),
-      playTimeSeconds: finiteNonNeg(rawStats.playTimeSeconds, 0)
+
+    const rawStation = raw.solarStation;
+    const station = createSolarStationState();
+    station.unlocked = Boolean(rawStation.unlocked);
+    for (const id of ALL_STATION_BUILDING_IDS) {
+      const def = STATION_BUILDING_DEFS[id];
+      const rawVal = Number(rawStation.buildings[id]);
+      const val = Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+      const cap = def && Number.isFinite(def.maxLevel) ? def.maxLevel : 999;
+      station.buildings[id] = Math.min(cap, val);
+    }
+    for (const key of RESOURCE_KEYS) {
+      station.resources[key] = finiteNonNeg(rawStation.resources[key], 0);
+    }
+    station.activeBuilds = sanitizeActiveBuildingJobs(
+      rawStation.activeBuilds,
+      station.buildings,
+      STATION_BUILDING_DEFS,
+      STATION_BUILDING_ORDER
+    );
+    station.dropPodsEnabled = rawStation.dropPodsEnabled !== undefined ? Boolean(rawStation.dropPodsEnabled) : true;
+    const dropProg = finiteNonNeg(rawStation.dropProgressSeconds, 0);
+    station.dropProgressSeconds = Math.min(30, dropProg);
+    const rawShips = rawStation.ships && typeof rawStation.ships === 'object' ? rawStation.ships : {};
+    station.ships = {
+      colony_ship: Math.floor(finiteNonNeg(rawShips.colony_ship, 0))
     };
-    base.createdAt = createdAt;
-    base.lastTickAt = finiteNonNeg(raw.lastTickAt, nowMs) || nowMs;
-    return base;
+
+    const createdAt = finiteNonNeg(raw.createdAt, nowMs) || nowMs;
+    const activePlanetId = planets.some((p) => p.id === raw.activePlanetId) ? raw.activePlanetId : planets[0].id;
+    const rawAcc = finiteNonNeg(raw.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
+    const wonAt = Number(raw.milestoneWonAt);
+    const rawStats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
+
+    return {
+      version: SAVE_VERSION,
+      seed,
+      galaxy,
+      planets,
+      activePlanetId,
+      tech,
+      activeTechBuilds,
+      solarStation: station,
+      techTabUnlocked: Boolean(raw.techTabUnlocked) || planets.some((p) => p.buildings.ferrite_miner >= 3),
+      milestoneWon: Boolean(raw.milestoneWon),
+      milestoneWonAt: raw.milestoneWonAt !== null && raw.milestoneWonAt !== undefined && Number.isFinite(wonAt) && wonAt > 0
+        ? wonAt
+        : null,
+      tickAccumulator: rawAcc >= TICK_INTERVAL_SECONDS - 1e-9 ? 0 : rawAcc,
+      tickCount: Math.floor(finiteNonNeg(raw.tickCount, 0)),
+      stats: {
+        totalFerrite: finiteNonNeg(rawStats.totalFerrite, 0),
+        totalSilicates: finiteNonNeg(rawStats.totalSilicates, 0),
+        totalVolatiles: finiteNonNeg(rawStats.totalVolatiles, 0),
+        manualClicks: Math.floor(finiteNonNeg(rawStats.manualClicks, 0)),
+        playTimeSeconds: finiteNonNeg(rawStats.playTimeSeconds, 0)
+      },
+      createdAt,
+      lastTickAt: finiteNonNeg(raw.lastTickAt, nowMs) || nowMs
+    };
   }
 
   const AstralEngine = {
@@ -1192,6 +1804,12 @@
     TICK_INTERVAL_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
+    ORBITAL_STORAGE_MULTIPLIER,
+    BASE_ORBITAL_STORAGE_CAP,
+    BASE_STATION_POWER_SUPPLY,
+    STARTER_ORBITAL_STOCKPILE,
+    ELEVATOR_UPKEEP_RATIO,
+    ELEVATOR_LIFT_CAP_RATIO,
     PLANET_ORBITS,
     STARTER_PLANET_MULTIPLIER,
     SYSTEM_MIN_PLANETS,
@@ -1204,13 +1822,16 @@
     SYSTEM_MIN_RESOURCE_TOTAL,
     RESOURCE_KEYS,
     BUILDING_ORDER,
+    STATION_BUILDING_ORDER,
     DEFAULT_SCALING_COEFFS,
     BUILDING_SCALING_COEFFS,
     BUILDING_DEFS,
+    STATION_BUILDING_DEFS,
     TECH_ORDER,
     TECH_DEFS,
     DEV_CHECKPOINTS,
     getUnifiedStorageCap,
+    getOrbitalStorageCap,
     evaluatePolynomial,
     calculatePolynomialCost,
     createRng,
@@ -1223,20 +1844,37 @@
     generatePlanet,
     generateSolarSystem,
     generateGalaxy,
+    createColonizedPlanet,
+    createSolarStationState,
     createNewGame,
+    getPlanetById,
+    getActivePlanet,
+    setActivePlanet,
+    unlockSolarStation,
     parseCheckpointId,
     getRequiredSolarLevel,
     applyCheckpoint,
     createCheckpointGame,
     getStorageCaps,
+    getOrbitalStorageCaps,
+    getElevatorUpkeepPerTick,
+    getElevatorLiftCapPerTick,
+    waterFillEqualShare,
     getDerivedRates,
+    computeSpaceElevatorUplift,
+    getOrbitalDerivedRates,
+    setSpaceElevatorEnabled,
     wouldUpgradeExceedPower,
     getBuildingCost,
     getBuildingDuration,
+    getStationBuildingCost,
+    getStationBuildingDuration,
     canAfford,
     isBuildingUnlocked,
     canUpgradeBuilding,
     startBuildingUpgrade,
+    canUpgradeStationBuilding,
+    startStationBuildingUpgrade,
     isTechPrereqMet,
     canResearchTech,
     startTechResearch,

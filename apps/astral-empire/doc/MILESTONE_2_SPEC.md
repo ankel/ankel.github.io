@@ -173,14 +173,20 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
   4. **Orbital Drop Pods (`Orbit → Planets`):** advance `dropProgressSeconds` only when unpaused and Station grid efficiency is `100%`; when `dropProgressSeconds >= 30s`, execute equal-share water-filling with `D(L) = 595 × (1 + 2L³)` and `5%` payload loss, then subtract `30s`.
   *(Running lift before drop prevents ping-ponging a freshly dropped resource straight back up on the same tick.)*
-- **Save Migration (`version: 1` → `version: 2`):**
-  - Wrap single-planet `v1` fields (`planet`, `resources`, `buildings`, `tech`, `activeBuilds`) into `planets: [homeworld]` plus shared empire `tech` and `solarStation` (`unlocked`, `buildings`, `resources`, `dropPodsEnabled`, `dropProgressSeconds`, `tickAccumulatorSeconds`, `tickCount`, `activeBuilds`, `ships`).
-  - Gate Station unlock strictly on **`milestoneWon === true`** (granting the free Solar Station, starter stockpile, and `1` free docked Colony Ship automatically on migration for players who already won Milestone 1).
-  - Keep `validateLoadedState` resilient against unexpected schema versions instead of silently resetting.
+- **Save Schema (`version: 2`, no `v1` migration during active development):**
+  - Stores `galaxy`, `planets: [homeworld, ...]` (each with its own `resources`, `buildings`, `elevatorEnabled`, `dropReceiveFilter`, and `activeBuilds`), `activePlanetId`, shared empire `tech` + `activeTechBuilds`, and `solarStation` (`unlocked`, `buildings`, `resources`, `activeBuilds`, `dropPodsEnabled`, `dropProgressSeconds`, `ships`).
+  - Unparseable, future, or older/incompatible saves (including `v1`) pause autosave and open `#saveErrorDialog` offering **Start New Game** or **Choose Seed…** instead of silently migrating or overwriting.
+  - Gate Station unlock strictly on **`milestoneWon === true`** (granting the free Solar Station, starter stockpile, and `1` free docked Colony Ship automatically when Homeworld's Space Elevator Lv 1 is `ON` at `100%` grid efficiency).
 
 ---
 
-## 8. Final Tuning Values to Set During Implementation
-1. Exact starter Solar Station baseline **MW**, starter orbital **`Fer / Sil / Vol`** stockpile (sized for `Solar Satellites Lv 1`, `Orbital Storage Lv 1`, and to cover `Vol` for the first Shipyard-built Colony Ship).
-2. Exact cost curves, build durations, and MW draws for `solar_satellites`, `orbital_storage`, `shipyard`, `orbital_drop_pods`, and **Colony Ships**.
-3. Exact research durations for **`Orbital Shipyard`** and **`Orbital Drop Pods`**.
+## 8. Provisional Playtest Tuning Values
+*(Subject to adjustment during playtesting.)*
+1. **Implemented for Chunks 1 & 2 (provisional):**
+   - Starter Solar Station baseline power: **`10.0 MW`** (`BASE_STATION_POWER_SUPPLY`)
+   - Starter orbital stockpile: **`2,400 Fer / 1,400 Sil / 1,200 Vol`** (`STARTER_ORBITAL_STOCKPILE`)
+   - `solar_satellites`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 800, silicates: 400 }`, base duration `60s`, `+25 MW/Lv`, `0 MW` draw
+   - `orbital_storage`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 1200, silicates: 600 }`, base duration `90s`, `11,900 × (1 + 2L³)` per resource, `0 MW` draw
+2. **Remaining for Chunks 3 & 4:**
+   - Exact cost curves, build durations, and MW draws for `shipyard`, `orbital_drop_pods`, and **Colony Ships**.
+   - Exact research durations for **`Orbital Shipyard`** and **`Orbital Drop Pods`**.

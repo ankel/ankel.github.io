@@ -1140,6 +1140,183 @@ dialog::backdrop {
   color: var(--accent);
 }
 
+/* Planet Selector Pill Bar (2+ colonized planets) */
+.planet-selector-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.planet-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--text-label);
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  cursor: pointer;
+}
+
+.planet-pill:hover {
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.planet-pill.is-active {
+  color: #e0f2fe;
+  background: rgba(37, 99, 235, 0.34);
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
+}
+
+/* Solar Station Sub-Tab Pills */
+.solar-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.subtab-pill {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--text-label);
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  cursor: pointer;
+}
+
+.subtab-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.subtab-pill.is-active {
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.85) 0%, rgba(2, 132, 199, 0.85) 100%);
+  border-color: rgba(96, 165, 250, 0.65);
+}
+
+.subtab-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Space Elevator Inline Toggle & Lift Status Badges */
+.elevator-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.elevator-toggle-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.elevator-toggle-btn.is-on {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: rgba(52, 211, 153, 0.48);
+}
+
+.elevator-toggle-btn.is-off {
+  color: var(--text-muted);
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+.lift-status-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.lift-status-badge.is-lifting {
+  color: var(--success);
+  background: var(--success-bg);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.lift-status-badge.is-warning {
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+}
+
+.lift-status-badge.is-idle {
+  color: var(--text-label);
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+/* Logistics Matrix Cards */
+.logistics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.logistics-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-panel);
+  background: var(--card-glass-bg-elevated);
+  border: 1px solid var(--card-glass-border);
+}
+
+.logistics-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.logistics-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.logistics-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.logistics-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 0.8rem;
+  color: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.logistics-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .app-shell {
@@ -1162,7 +1339,10 @@ dialog::backdrop {
   .build-progress {
     height: 44px;
   }
-  [role="tab"] {
+  [role="tab"],
+  .planet-pill,
+  .subtab-pill,
+  .elevator-toggle-btn {
     min-height: 44px;
   }
   .storage-line {
@@ -1252,7 +1432,7 @@ dialog::backdrop {
   .storage-resources-track {
     animation: none !important;
   }
-  #storageResourcesClone {
+  .storage-resources-clone {
     display: none !important;
   }
   .storage-resources-viewport {
