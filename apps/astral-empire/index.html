@@ -50,63 +50,76 @@
         <!-- Tab Panel 2: Planet (default active) -->
         <div role="tabpanel" id="panel-planet" aria-labelledby="tab-planet">
           <div class="panel-inner">
-            <div id="planetSelectorBar" class="planet-selector-bar" role="group" aria-label="Colonized planets" hidden></div>
+            <div id="planetSelectorWrap" class="planet-selector-wrap" hidden>
+              <label for="planetSelect" class="planet-select-label">Planet</label>
+              <select id="planetSelect" name="planet" class="planet-select"></select>
+            </div>
 
             <div class="planet-meta">
               <span id="planetName" class="planet-name">Initializing...</span>
               <span class="meta-dot" aria-hidden="true">•</span>
               <span id="planetClass">Tier-1 Rocky Barren</span>
+              <span id="planetStatusBadge" class="planet-status-badge" hidden>Uncolonized</span>
             </div>
 
-            <!-- Victory Banner (shown when Milestone 1 is complete) -->
-            <div id="victoryBanner" class="victory-banner" hidden>
-              <div>
-                <strong>Space Elevator Online!</strong>
-                <span>Orbital uplift is active — manage orbital vaults and structures in the Solar tab.</span>
-              </div>
-              <button type="button" id="victoryOpenSolarBtn" class="btn btn-primary interactive-scale">Open Solar Tab</button>
-            </div>
-
-            <!-- Single Compact Storage & Power Line (Power pinned left, resources scroll when clipping) -->
-            <section class="storage-line" aria-label="Planetary storage and power">
-              <div id="powerItem" class="storage-item storage-power" title="Power demand / Grid capacity">
-                <span class="storage-dot power" aria-hidden="true"></span>
-                <span class="storage-label">Power</span>
-                <strong class="storage-val"><span id="powerDemand">0.0</span>/<span id="powerSupply">3.0</span> MW</strong>
-                <span id="powerStatus" class="storage-badge is-stable">100%</span>
-              </div>
-
-              <div id="storageResourcesViewport" class="storage-resources-viewport">
-                <div class="storage-resources-track">
-                  <div id="storageResourcesPrimary" class="storage-resources-group">
-                    <div id="ferriteItem" class="storage-item">
-                      <span class="storage-dot ferrite" aria-hidden="true"></span>
-                      <span class="storage-label">Ferrite</span>
-                      <strong class="storage-val"><span id="resFerrite">340</span>/<span id="capFerrite">3,400</span></strong>
-                      <span id="rateFerrite" class="storage-rate">+1.0/5s</span>
-                    </div>
-
-                    <div id="silicatesItem" class="storage-item" hidden>
-                      <span class="storage-dot silicates" aria-hidden="true"></span>
-                      <span class="storage-label">Silicates</span>
-                      <strong class="storage-val"><span id="resSilicates">0</span>/<span id="capSilicates">3,400</span></strong>
-                      <span id="rateSilicates" class="storage-rate">+0.0/5s</span>
-                    </div>
-
-                    <div id="volatilesItem" class="storage-item" hidden>
-                      <span class="storage-dot volatiles" aria-hidden="true"></span>
-                      <span class="storage-label">Volatiles</span>
-                      <strong class="storage-val"><span id="resVolatiles">0</span>/<span id="capVolatiles">3,400</span></strong>
-                      <span id="rateVolatiles" class="storage-rate">+0.0/5s</span>
-                    </div>
-                  </div>
-                  <div id="storageResourcesClone" class="storage-resources-group storage-resources-clone" aria-hidden="true" hidden></div>
+            <div id="planetColonizedView" class="planet-view-stack">
+              <!-- Single Compact Storage & Power Line (Power pinned left, resources scroll when clipping) -->
+              <section class="storage-line" aria-label="Planetary storage and power">
+                <div id="powerItem" class="storage-item storage-power" title="Power demand / Grid capacity">
+                  <span class="storage-dot power" aria-hidden="true"></span>
+                  <span class="storage-label">Power</span>
+                  <strong class="storage-val"><span id="powerDemand">0.0</span>/<span id="powerSupply">3.0</span> MW</strong>
+                  <span id="powerStatus" class="storage-badge is-stable">100%</span>
                 </div>
+
+                <div id="storageResourcesViewport" class="storage-resources-viewport">
+                  <div class="storage-resources-track">
+                    <div id="storageResourcesPrimary" class="storage-resources-group">
+                      <div id="ferriteItem" class="storage-item">
+                        <span class="storage-dot ferrite" aria-hidden="true"></span>
+                        <span class="storage-label">Ferrite</span>
+                        <strong class="storage-val"><span id="resFerrite">340</span>/<span id="capFerrite">3,400</span></strong>
+                        <span id="rateFerrite" class="storage-rate">+1.0/5s</span>
+                      </div>
+
+                      <div id="silicatesItem" class="storage-item" hidden>
+                        <span class="storage-dot silicates" aria-hidden="true"></span>
+                        <span class="storage-label">Silicates</span>
+                        <strong class="storage-val"><span id="resSilicates">0</span>/<span id="capSilicates">3,400</span></strong>
+                        <span id="rateSilicates" class="storage-rate">+0.0/5s</span>
+                      </div>
+
+                      <div id="volatilesItem" class="storage-item" hidden>
+                        <span class="storage-dot volatiles" aria-hidden="true"></span>
+                        <span class="storage-label">Volatiles</span>
+                        <strong class="storage-val"><span id="resVolatiles">0</span>/<span id="capVolatiles">3,400</span></strong>
+                        <span id="rateVolatiles" class="storage-rate">+0.0/5s</span>
+                      </div>
+                    </div>
+                    <div id="storageResourcesClone" class="storage-resources-group storage-resources-clone" aria-hidden="true" hidden></div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Row-by-Row Building List (Solar, Storage, Ferrite, Silicate, Volatile, Space Elevator) -->
+              <div id="buildingsList" class="buildings-list"></div>
+            </div>
+
+            <!-- Uncolonized Planet Survey & Colonization Panel -->
+            <section id="planetUncolonizedView" class="uncolonized-panel" aria-label="Uncolonized planet survey" hidden>
+              <button type="button" id="uncolonizedHeroBtn" class="uncolonized-hero" aria-label="View full-size colonization shuttle artwork">
+                <img src="assets/art/colonize_shuttle.jpg" alt="Colonization shuttle descending through lightning-lit storm clouds" loading="lazy">
+              </button>
+              <div class="uncolonized-header">
+                <h2 class="uncolonized-title">Orbital Survey</h2>
+                <p class="uncolonized-desc">Estimated Lv 1 extraction and solar output rates based on this planet's orbital survey multipliers.</p>
+              </div>
+              <div id="uncolonizedYieldsGrid" class="survey-yields-grid"></div>
+              <div class="colonize-footer">
+                <span id="colonizeShipStatus" class="colonize-ship-status"></span>
+                <button type="button" id="colonizePlanetBtn" class="btn btn-primary interactive-scale">Colonize</button>
               </div>
             </section>
-
-            <!-- Row-by-Row Building List (Solar, Storage, Ferrite, Silicate, Volatile, Space Elevator) -->
-            <div id="buildingsList" class="buildings-list"></div>
           </div>
         </div>
 
@@ -161,7 +174,8 @@
             <div class="solar-subtabs" role="group" aria-label="Solar Station views">
               <button type="button" id="subtab-station" class="subtab-pill is-active interactive-scale" aria-pressed="true">Station</button>
               <button type="button" id="subtab-logistics" class="subtab-pill interactive-scale" aria-pressed="false">Logistics</button>
-              <button type="button" id="subtab-shipyard" class="subtab-pill" disabled title="Unlocks in the next milestone update (Orbit b → Orbital Shipyard → Shipyard Lv 1)">Shipyard 🔒</button>
+              <button type="button" id="subtab-shipyard" class="subtab-pill" disabled title="Unlocks after building a 2nd Space Elevator → Orbital Shipyard → Shipyard Lv 1">Shipyard 🔒</button>
+              <button type="button" id="subtab-fleet" class="subtab-pill interactive-scale" aria-pressed="false">Orbital Fleet</button>
             </div>
 
             <div id="solarSubpanelStation">
@@ -170,6 +184,10 @@
 
             <div id="solarSubpanelLogistics" hidden>
               <div id="solarLogisticsContent" class="logistics-list"></div>
+            </div>
+
+            <div id="solarSubpanelFleet" hidden>
+              <div id="solarFleetContent" class="logistics-list"></div>
             </div>
           </div>
         </div>

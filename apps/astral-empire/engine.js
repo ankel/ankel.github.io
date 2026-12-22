@@ -12,11 +12,21 @@
   const TICK_INTERVAL_SECONDS = 5; // Resource rates are defined per 5-second tick
   const BASE_FERRITE_TRICKLE = 1.0; // Emergency trickle per 5s tick only while ferrite_miner === 0
   const BASE_STORAGE_CAP = 3400; // Unified cap across all resources at Storage Depot Lv 0 (17x base)
+  const COLONY_STARTER_FERRITE = 340; // Starting Ferrite delivered by a Colony Lander
 
   const ORBITAL_STORAGE_MULTIPLIER = 3.5;
   const BASE_ORBITAL_STORAGE_CAP = BASE_STORAGE_CAP * ORBITAL_STORAGE_MULTIPLIER; // 11,900
   const BASE_STATION_POWER_SUPPLY = 10.0; // Provisional playtest baseline MW
   const STARTER_ORBITAL_STOCKPILE = Object.freeze({ ferrite: 2400, silicates: 1400, volatiles: 1200 });
+  const SHIP_ORDER = ['colony_ship'];
+  const SHIP_DEFS = {
+    colony_ship: {
+      id: 'colony_ship',
+      name: 'Colony Ship',
+      role: 'Colonization',
+      shortDesc: 'Single-use colonization vessel carrying a Colony Lander and 340 Fer to establish a new planetary outpost.'
+    }
+  };
   const ELEVATOR_UPKEEP_RATIO = 0.10;
   const ELEVATOR_LIFT_CAP_RATIO = 0.75;
   const RESOURCE_EXTRACTOR_MAP = Object.freeze({
@@ -640,7 +650,7 @@
     const homeworldDef = galaxy.systems[0].planets[0];
     const homeworld = createColonizedPlanet(
       { ...homeworldDef, systemIndex: 0 },
-      { ferrite: 340, silicates: 0, volatiles: 0 }
+      { ferrite: COLONY_STARTER_FERRITE, silicates: 0, volatiles: 0 }
     );
 
     return {
@@ -662,7 +672,7 @@
       tickAccumulator: 0,
       tickCount: 0,
       stats: {
-        totalFerrite: 340,
+        totalFerrite: COLONY_STARTER_FERRITE,
         totalSilicates: 0,
         totalVolatiles: 0,
         manualClicks: 0,
@@ -693,6 +703,95 @@
     if (!planet) return false;
     state.activePlanetId = planet.id;
     return true;
+  }
+
+  function getSystemPlanets(state, systemIndex = 0) {
+    if (!state || !state.galaxy || !Array.isArray(state.galaxy.systems)) return [];
+    const system = state.galaxy.systems[systemIndex];
+    if (!system || !Array.isArray(system.planets)) return [];
+    return system.planets;
+  }
+
+  function getUncolonizedPlanets(state, systemIndex = 0) {
+    const systemPlanets = getSystemPlanets(state, systemIndex);
+    if (systemPlanets.length === 0) return [];
+    const colonizedIds = new Set(Array.isArray(state.planets) ? state.planets.map((p) => p && p.id) : []);
+    return systemPlanets.filter((p) => p && !colonizedIds.has(p.id));
+  }
+
+  function getOrbitalFleetList(state) {
+    const station = ensureSolarStation(state);
+    if (!station.unlocked) return [];
+    const fleet = [];
+    for (const shipId of SHIP_ORDER) {
+      const def = SHIP_DEFS[shipId];
+      if (!def) continue;
+      const count = Math.max(0, Math.floor(finiteNonNeg(station.ships[shipId], 0)));
+      for (let i = 0; i < count; i++) {
+        fleet.push({
+          uid: `${shipId}-${i + 1}`,
+          type: shipId,
+          index: i + 1,
+          name: `${def.name} #${i + 1}`,
+          role: def.role,
+          shortDesc: def.shortDesc,
+          status: 'Docked'
+        });
+      }
+    }
+    return fleet;
+  }
+
+  function findGalaxyPlanetDef(state, planetId) {
+    if (!state || !state.galaxy || !Array.isArray(state.galaxy.systems) || !planetId) return null;
+    for (let s = 0; s < state.galaxy.systems.length; s++) {
+      const sys = state.galaxy.systems[s];
+      if (!sys || !Array.isArray(sys.planets)) continue;
+      const found = sys.planets.find((p) => p && p.id === planetId);
+      if (found) {
+        return { planetDef: found, systemIndex: Number.isFinite(Number(sys.index)) ? Number(sys.index) : s };
+      }
+    }
+    return null;
+  }
+
+  function canColonizePlanet(state, planetId) {
+    if (!state || typeof state !== 'object') return false;
+    const station = state.solarStation;
+    if (!station || !station.unlocked) return false;
+    const ships = station.ships && typeof station.ships === 'object' ? station.ships : null;
+    if (!ships || Math.floor(finiteNonNeg(ships.colony_ship, 0)) < 1) return false;
+    if (!findGalaxyPlanetDef(state, planetId)) return false;
+    return !getPlanetById(state, planetId);
+  }
+
+  function colonizePlanet(state, planetId, nowMs = Date.now()) {
+    if (!canColonizePlanet(state, planetId)) return null;
+    const match = findGalaxyPlanetDef(state, planetId);
+    if (!match) return null;
+
+    const station = ensureSolarStation(state);
+    station.ships.colony_ship = Math.max(0, Math.floor(finiteNonNeg(station.ships.colony_ship, 0)) - 1);
+
+    const newPlanet = createColonizedPlanet(
+      { ...match.planetDef, systemIndex: match.systemIndex },
+      { ferrite: COLONY_STARTER_FERRITE, silicates: 0, volatiles: 0 }
+    );
+
+    const orbitIndex = (orbit) => {
+      const idx = PLANET_ORBITS.indexOf(orbit);
+      return idx === -1 ? 999 : idx;
+    };
+
+    state.planets.push(newPlanet);
+    state.planets.sort((a, b) => (a.systemIndex - b.systemIndex) || (orbitIndex(a.orbit) - orbitIndex(b.orbit)));
+    state.activePlanetId = newPlanet.id;
+
+    if (state.stats && typeof state.stats === 'object') {
+      state.stats.totalFerrite = finiteNonNeg(state.stats.totalFerrite, 0) + COLONY_STARTER_FERRITE;
+    }
+    state.lastTickAt = nowMs;
+    return newPlanet;
   }
 
   function resolvePlanet(planetOrState, planetId) {
@@ -1804,10 +1903,13 @@
     TICK_INTERVAL_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
+    COLONY_STARTER_FERRITE,
     ORBITAL_STORAGE_MULTIPLIER,
     BASE_ORBITAL_STORAGE_CAP,
     BASE_STATION_POWER_SUPPLY,
     STARTER_ORBITAL_STOCKPILE,
+    SHIP_ORDER,
+    SHIP_DEFS,
     ELEVATOR_UPKEEP_RATIO,
     ELEVATOR_LIFT_CAP_RATIO,
     PLANET_ORBITS,
@@ -1850,6 +1952,11 @@
     getPlanetById,
     getActivePlanet,
     setActivePlanet,
+    getSystemPlanets,
+    getUncolonizedPlanets,
+    getOrbitalFleetList,
+    canColonizePlanet,
+    colonizePlanet,
     unlockSolarStation,
     parseCheckpointId,
     getRequiredSolarLevel,
