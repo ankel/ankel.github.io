@@ -749,31 +749,6 @@ input:focus-visible,
   border: 1px solid transparent;
 }
 
-.overdrive-rate-pill.is-charging {
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.2);
-  border-color: rgba(251, 191, 36, 0.45);
-}
-
-.overdrive-rate-pill.is-max {
-  color: #fef08a;
-  background: rgba(245, 158, 11, 0.3);
-  border-color: rgba(253, 224, 71, 0.65);
-  box-shadow: 0 0 8px rgba(250, 204, 21, 0.28);
-}
-
-.overdrive-rate-pill.is-decaying {
-  color: #cbd5e1;
-  background: rgba(148, 163, 184, 0.16);
-  border-color: rgba(148, 163, 184, 0.3);
-}
-
-.overdrive-rate-pill.is-fast-decay {
-  color: #fdba74;
-  background: rgba(234, 88, 12, 0.22);
-  border-color: rgba(251, 146, 60, 0.5);
-}
-
 .overdrive-rate-pill.is-brownout {
   color: var(--warning);
   background: var(--warning-bg);
@@ -830,18 +805,11 @@ input:focus-visible,
 }
 
 @media (hover: none) {
-  .building-row.is-overdrive-capable {
+  .building-row.is-overdrive-capable .building-info,
+  .building-row.is-overdrive-capable .building-action-col {
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
-  }
-  .building-row.is-overdrive-capable .building-thumb {
-    cursor: default;
-  }
-  .building-row.is-overdrive-capable .building-thumb img {
-    -webkit-user-drag: none;
-    user-select: none;
-    -webkit-user-select: none;
   }
   .overdrive-hint-desktop {
     display: none;
