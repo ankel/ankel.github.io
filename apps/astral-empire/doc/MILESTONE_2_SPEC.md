@@ -59,11 +59,11 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 | `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | Exact MW/Lv & cost curve TBD |
 | `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + 2L³)` per resource |
 | `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (`Orbit b` colonized) | Unlocks orbital slipways & ship assembly | Constant MW (TBD) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab |
-| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (`Orbit c` colonized) | Drops up to `D(L)` resources from Orbit every `30s` (`6` ticks) | Constant MW (TBD) + `5%` payload loss | Inline **`[Pause Drops / Active]`** toggle |
+| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (`Orbit c` colonized) | Drops up to `D(L) = 595 × (1 + 2L³)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
 
 #### Sub-Tab 2: `Logistics`
 - **Drop Cycle Header:**
-  - Live `30s` countdown bar (`Next Drop in Xs / 30s`), drop capacity `D(L)`, constant MW draw, `5%` heat-shield/pod loss note, and prominent 1-click **`[Pause Drops]`** toggle (banks resources in Orbit for upgrades or Colony Ships).
+  - Live `30s` progress bar (`Drop Progress Xs / 30s`) that advances **only** while unpaused and Station grid power is `100%` (freezes in place during Station brownout, showing a brownout/paused state), drop capacity `D(L)`, constant MW draw, `5%` heat-shield/pod loss note, and prominent 1-click **`[Pause Drops]`** toggle (banks resources in Orbit for upgrades or Colony Ships).
 - **Per-Planet Logistics Matrix** (one row per colonized planet, quick controls mirrored on each planet's `Planet` tab):
   - **Space Elevator (`Planet → Orbit`):** `ON / OFF` toggle (sheds `20 MW × L` when `OFF`), level, `liftCap` & upkeep readout, status badge (`Lifting`, `Idle — below cap`, `Idle — orbit full`, `Paused — low upkeep`, `Paused — brownout`, `Off`).
   - **Orbital Drop Pods Receive Filter (`Orbit → Planet`):** Per-resource opt-in toggles (`[✓ Fer] [✓ Sil] [✓ Vol]` + unlocked Tier-2/3 resources), free surface headroom (`cap - current`), and live projected next-`30s` drop preview (`+X Fer, +Y Sil...`).
@@ -127,16 +127,26 @@ Worked example (`cap = 1,000`, `liftCap = 50`, `U = 10`):
 
 ---
 
-## 5. Orbital Drop Pods Mechanics (`Orbit → Planets`, every `30s`)
+## 5. Orbital Drop Pods Mechanics (`Orbit → Planets`, every `30s` powered)
 
-Runs every **`6th` `5s` tick** (`30s`) when `orbital_drop_pods >= 1` and global drops are active (not paused).
+Tracks a persistent `dropProgressSeconds ∈ [0, 30)` counter that advances **only** when `orbital_drop_pods >= 1`, global drops are active (`dropPodsEnabled === true`), **and** Station grid efficiency is **`100%`** (`stationGridEfficiency >= 1 - 1e-9`, i.e., sufficient Station power with no brownout).
+
+- **Station Brownout Cutoff:** Any Station brownout completely cuts off drops — the `30s` drop progress bar **freezes** at its current value (retaining progress without firing) and resumes once Station power returns to `100%`.
+- **Cycle Gross Drop Budget `D(L)` (`5%` of same-level Orbital Storage cap):**
+  $$D(L) = 0.05 \times \text{orbitalCap}(L) = 595 \times (1 + 2L^3) \quad (L \ge 1,\; D(0) = 0)$$
+
+  | Level `L` | Gross Drop `D(L)` (`5%` of cap) | Net Delivered (`95%`) | Same-Level Orbital Cap (Reference) |
+  | :---: | :---: | :---: | :---: |
+  | `1` | `1,785` | `1,695.75` | `35,700` |
+  | `2` | `10,115` | `9,609.25` | `202,300` |
+  | `3` | `32,725` | `31,088.75` | `654,500` |
 
 - **Default Receive Filters:** **`ON` everywhere** across all colonized planets (including Homeworld `Orbit a`). Capped planets automatically have `freeSpace = 0`, receiving `0` drops while full. A prominent 1-click **`[Pause Drops]`** toggle lets players save orbital stock for Station builds or Colony Ships.
 - **Upkeep (deadlock-free):**
-  - **Station Power:** Constant `MW` draw on the Solar Station grid while active (scaled/throttled by Station grid efficiency).
+  - **Station Power:** Constant `MW` draw on the Solar Station grid while active. When Station power is insufficient (brownout), drops halt completely at `0` rather than throttling.
   - **Payload Loss (`5%`):** Heat-shield/pod loss shaved directly off the dropped payload — **no separate orbital upkeep resource required**. For each allocation, Orbital Storage deducts `grossDrop`, and the target planet receives `netDrop = 0.95 × grossDrop`. If `0` units drop, `0` is deducted.
 - **Equal-Share Water-Filling Allocation:**
-  - Total cycle gross budget `D(L)` (adjusted for Station grid efficiency) splits **equally** across all eligible `(planet p, resource r)` buckets where:
+  - When `dropProgressSeconds` reaches `30s` (running strictly after Space Elevator uplift), the full cycle gross budget `D(L)` splits **equally** across all eligible `(planet p, resource r)` buckets where:
     - Planet `p` has resource `r` opted **IN**,
     - `freeSpace(p, r) = cap(p) - S(p, r) > 1e-6`, and
     - `Orbital[r] > 1e-6`.
@@ -145,6 +155,7 @@ Runs every **`6th` `5s` tick** (`30s`) when `orbital_drop_pods >= 1` and global 
     - `sum_p grossDrop(p, r) <= Orbital[r]`,
     - `sum_{p, r} grossDrop(p, r) <= D(L)`.
   - Empty orbital resources or nearly full planets release their unused share equally to the remaining buckets — ensuring established high-cap worlds never starve newly colonized `Lv 0` worlds.
+  - Subtract `30s` from `dropProgressSeconds` after executing the cycle.
 
 ---
 
@@ -156,14 +167,14 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
 
 ## 7. Fixed-Step Simulation & Save Schema (`version: 2`)
 
-- **Fixed `5s` Tick Accumulator:** Add persistent `tickAccumulatorSeconds` and `tickCount` (no `guard < 100` truncation across `24h` = `17,280` `5s` ticks / `2,880` `30s` drop cycles). Build/research timers advance continuously (applying level/tech completions cleanly at tick boundaries), while economy ticks execute strictly in deterministic phase order:
+- **Fixed `5s` Tick Accumulator:** Add persistent `tickAccumulatorSeconds`, `tickCount`, and `dropProgressSeconds` (no `guard < 100` truncation across `24h` = `17,280` `5s` ticks / up to `2,880` `30s` drop cycles when powered). Build/research timers advance continuously (applying level/tech completions cleanly at tick boundaries), while economy ticks execute strictly in deterministic phase order:
   1. Apply completed builds/research due at this tick.
   2. Surface production across all planets.
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
-  4. **Every 6th tick (`30s`):** Orbital Drop Pods (`Orbit → Planets`, equal-share water-filling `D(L)` with `5%` payload loss).
+  4. **Orbital Drop Pods (`Orbit → Planets`):** advance `dropProgressSeconds` only when unpaused and Station grid efficiency is `100%`; when `dropProgressSeconds >= 30s`, execute equal-share water-filling with `D(L) = 595 × (1 + 2L³)` and `5%` payload loss, then subtract `30s`.
   *(Running lift before drop prevents ping-ponging a freshly dropped resource straight back up on the same tick.)*
 - **Save Migration (`version: 1` → `version: 2`):**
-  - Wrap single-planet `v1` fields (`planet`, `resources`, `buildings`, `tech`, `activeBuilds`) into `planets: [homeworld]` plus shared empire `tech` and `solarStation` (`unlocked`, `buildings`, `resources`, `dropPodsEnabled`, `tickAccumulatorSeconds`, `tickCount`, `activeBuilds`, `ships`).
+  - Wrap single-planet `v1` fields (`planet`, `resources`, `buildings`, `tech`, `activeBuilds`) into `planets: [homeworld]` plus shared empire `tech` and `solarStation` (`unlocked`, `buildings`, `resources`, `dropPodsEnabled`, `dropProgressSeconds`, `tickAccumulatorSeconds`, `tickCount`, `activeBuilds`, `ships`).
   - Gate Station unlock strictly on **`milestoneWon === true`** (granting the free Solar Station, starter stockpile, and `1` free docked Colony Ship automatically on migration for players who already won Milestone 1).
   - Keep `validateLoadedState` resilient against unexpected schema versions instead of silently resetting.
 
@@ -171,6 +182,5 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
 
 ## 8. Final Tuning Values to Set During Implementation
 1. Exact starter Solar Station baseline **MW**, starter orbital **`Fer / Sil / Vol`** stockpile (sized for `Solar Satellites Lv 1`, `Orbital Storage Lv 1`, and to cover `Vol` for the first Shipyard-built Colony Ship).
-2. Exact cost curves, build durations, and MW draws for `solar_satellites`, `orbital_storage`, `shipyard`, `orbital_drop_pods`, and **Colony Ships** (plus `D(L)` drop budget per `30s`).
+2. Exact cost curves, build durations, and MW draws for `solar_satellites`, `orbital_storage`, `shipyard`, `orbital_drop_pods`, and **Colony Ships**.
 3. Exact research durations for **`Orbital Shipyard`** and **`Orbital Drop Pods`**.
-4. Exact Station brownout behavior (proportional scaling of `D(L)` vs. pausing drops).
