@@ -11,7 +11,7 @@ Developer and testing modes are controlled via **URL query parameters**. Flags c
 | Query Param | Accepted Values | Default | `localStorage` Behavior | Summary |
 | :--- | :--- | :--- | :--- | :--- |
 | `?unlock_all` | Bare (`?unlock_all`) or any value except `0`, `false`, `off` (case-insensitive) | Disabled | Does not mutate `state.tech` on load; starting upgrades or research on preview-unlocked items still persists normally. | Reveals and allows interacting with all buildings, resources, and tech nodes for preview. |
-| `?tick_rate=N` | Positive number, clamped to `0.1`–`1000` | `1` | Normal save behavior. Only scales simulation speed per real second (not saved). | Multiplies how many in-game seconds pass per real second (UI interval floored at `100ms`). |
+| `?tick_rate=N` | Positive number, clamped to `0.1`–`1000` | `1` | Normal save behavior. Only scales simulation speed per real second (not saved). | Multiplies how many in-game seconds pass per real second (UI interval `1s` default, clamped `100ms–1000ms`; economy ticks stay on `5s` in-game cadence). |
 | `?checkpoint=<id>` | Integer ID registered in `DEV_CHECKPOINTS` (currently `1`) | Disabled | **Overwrites normal save (`astral_empire_save_v1`)** on load without reading or running offline catch-up. | Boots a fresh seeded planet directly into a pre-configured milestone checkpoint. |
 
 Invalid or unrecognized values are safely ignored (for example, `?checkpoint=99`, `?checkpoint=abc`, or `?tick_rate=0`).
@@ -27,6 +27,7 @@ Invalid or unrecognized values are safely ignored (for example, `?checkpoint=99`
 
 ### `?tick_rate=N`
 - Scales elapsed real time by `N` (`0.1` to `1000`) when advancing the simulation loop (`dtReal * tickRate`).
+- UI refreshes every `1s` (`1000ms`) by default for smooth progress bars, scaling down to `100ms` at higher `tick_rate` values and staying capped at `1000ms` when `tick_rate < 1`. Main economy resource ticks remain on the discrete `5s` in-game cadence.
 - Useful for fast-forwarding build/research timers (e.g. `?tick_rate=100` finishes a `120s` build in `1.2s` real time).
 - Does **not** affect offline catch-up calculations when returning to a hidden tab or reloading a saved game.
 - Displays `<N>× Tick` in `#devModePill` whenever `tickRate !== 1`.
