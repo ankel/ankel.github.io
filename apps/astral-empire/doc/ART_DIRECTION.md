@@ -6,6 +6,7 @@ All building artwork in **Astral Empire** uses a single unified **Cinematic Conc
 - Monumental industrial scale with tiny catwalks, cranes, or vehicles to convey mass.
 - Weathered metallic surfaces, atmospheric haze, and rich environmental storytelling.
 - Clean square (`1:1`) compositions with **no text, watermarks, or UI frames**.
+- **Spaceborne / orbital objects**: Avoid depicting any specific planet, recognizable terrain, or distinct atmosphere in the background—use deep starry space (or at most a dark, vague eclipsed silhouette) so artwork remains reusable across different planets and solar system tiers.
 
 ## Alternating Day / Night Rhythm
 To keep the row-by-row planet screen visually dynamic and readable (especially for solar infrastructure), building rows **alternate between daytime/sunlit and nighttime/twilight lighting**:
@@ -22,7 +23,7 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 ## Solar Station Artwork
 | Row | Building | File | Lighting |
 | :--- | :--- | :--- | :--- |
-| **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (blazing sunlit high orbit, golden solar wing glare above rocky horizon) |
+| **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (deep sunlit space with no planet horizon, 3 massive PV wings beaming a focused power laser) |
 | **2** | Orbital Storage | `assets/art/orbital_storage.jpg` | **Deep Eclipse Night** (planet shadow orbit, warm amber docking bays and cool cyan beacon trusses) |
 
 ## Victory Illustration
