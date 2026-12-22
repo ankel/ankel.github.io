@@ -551,10 +551,25 @@ input:focus-visible,
   border-color: rgba(52, 211, 153, 0.55);
 }
 
+.building-row.is-overdrive-capable {
+  touch-action: pan-y;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.building-row.is-overdrive-active {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.building-row.is-overdriving {
+  border-color: rgba(251, 191, 36, 0.72);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.2), 0 8px 24px rgba(245, 158, 11, 0.16);
+}
+
 .building-thumb {
   width: 136px;
   min-width: 136px;
-  height: 136px;
+  min-height: 136px;
+  height: auto;
   padding: 0;
   margin: 0;
   border: none;
@@ -677,12 +692,151 @@ input:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+.stat-value.is-overdrive-boosted,
+.storage-rate.is-overdrive-boosted {
+  color: #fcd34d;
+}
+
 .stat-inline.is-power-warning .stat-label {
   color: rgba(251, 191, 36, 0.85);
 }
 
 .stat-inline.is-power-warning .stat-value {
   color: var(--warning);
+}
+
+/* Overdrive Meter (resource extractors) */
+.overdrive-meter {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.overdrive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+}
+
+.overdrive-label-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.overdrive-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  transition: color 0.15s ease;
+}
+
+.building-row.is-overdriving .overdrive-label,
+.building-row.is-overdrive-active .overdrive-label {
+  color: #fcd34d;
+}
+
+.overdrive-rate-pill {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  border: 1px solid transparent;
+}
+
+.overdrive-rate-pill.is-charging {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.overdrive-rate-pill.is-max {
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.3);
+  border-color: rgba(253, 224, 71, 0.65);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.28);
+}
+
+.overdrive-rate-pill.is-decaying {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.overdrive-rate-pill.is-fast-decay {
+  color: #fdba74;
+  background: rgba(234, 88, 12, 0.22);
+  border-color: rgba(251, 146, 60, 0.5);
+}
+
+.overdrive-hints {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  opacity: 0.78;
+}
+
+.overdrive-hint-touch {
+  display: none;
+}
+
+.overdrive-value {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.building-row.is-overdriving .overdrive-value,
+.building-row.is-overdrive-active .overdrive-value {
+  color: #fde68a;
+}
+
+.overdrive-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.overdrive-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f59e0b 0%, #fb923c 60%, #fde047 100%);
+  transition: width var(--progress-transition, 0.95s) linear;
+}
+
+@media (hover: none) {
+  .building-row.is-overdrive-capable {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .building-row.is-overdrive-capable .building-thumb {
+    cursor: default;
+  }
+  .building-row.is-overdrive-capable .building-thumb img {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .overdrive-hint-desktop {
+    display: none;
+  }
+  .overdrive-hint-touch {
+    display: inline;
+  }
 }
 
 .building-action-col {
@@ -1606,6 +1760,7 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .interactive-scale,
   .build-progress-fill,
+  .overdrive-fill,
   .toast {
     transition: none;
   }

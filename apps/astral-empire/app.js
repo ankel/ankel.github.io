@@ -172,9 +172,71 @@
   const UI_TICK_INTERVAL_MS = 1000;
   const MIN_UI_TICK_INTERVAL_MS = 100;
   const SAVE_EVERY_TICKS = 20;
+  const TOUCH_HOLD_DELAY_MS = 120;
+  const TOUCH_SCROLL_CANCEL_PX = 12;
+  const TOUCH_ENGAGED_CANCEL_PX = 24;
+  let hoveredDesktopBuildingId = null;
+  let touchHoldState = null;
   let saveWriteLocked = false;
   const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const marquees = [];
+
+  function isPlanetTabActive() {
+    const planetPanel = document.getElementById('panel-planet');
+    return Boolean(planetPanel && !planetPanel.hidden);
+  }
+
+  function getActivePointerBuildingId() {
+    return (touchHoldState && touchHoldState.engaged) ? touchHoldState.buildingId : hoveredDesktopBuildingId;
+  }
+
+  function syncOverdriveTarget(shouldFlush = false, now = Date.now()) {
+    if (!state || saveWriteLocked) return;
+    const ctx = getSelectedPlanetContext();
+    const buildingId = getActivePointerBuildingId();
+    const valid = Boolean(
+      isPlanetTabActive() &&
+      ctx.isColonized &&
+      ctx.planet &&
+      buildingId &&
+      Engine.isOverdriveBuilding(buildingId) &&
+      (ctx.planet.buildings[buildingId] || 0) >= 1
+    );
+    const desiredPlanetId = valid ? ctx.planet.id : null;
+    const desiredBuildingId = valid ? buildingId : null;
+    const cur = state.overdriveTarget;
+    const curPlanetId = cur ? cur.planetId : null;
+    const curBuildingId = cur ? cur.buildingId : null;
+    if (desiredPlanetId === curPlanetId && desiredBuildingId === curBuildingId) {
+      return;
+    }
+    if (shouldFlush) {
+      flushPendingTick(now);
+    }
+    if (desiredPlanetId && desiredBuildingId) {
+      Engine.setOverdriveTarget(state, desiredPlanetId, desiredBuildingId);
+    } else {
+      Engine.clearOverdriveTarget(state);
+    }
+    updateUI();
+  }
+
+  function cancelTouchHold(shouldFlush = false, now = Date.now()) {
+    if (touchHoldState && touchHoldState.timerId !== null) {
+      clearTimeout(touchHoldState.timerId);
+    }
+    touchHoldState = null;
+    syncOverdriveTarget(shouldFlush, now);
+  }
+
+  function clearAllPointerOverdrive(shouldFlush = false, now = Date.now()) {
+    hoveredDesktopBuildingId = null;
+    if (touchHoldState && touchHoldState.timerId !== null) {
+      clearTimeout(touchHoldState.timerId);
+    }
+    touchHoldState = null;
+    syncOverdriveTarget(shouldFlush, now);
+  }
 
   function createMarqueeController(viewport, primary, clone, ariaLabel) {
     let userPaused = false;
@@ -330,6 +392,7 @@
 
   function openArtPreview(src, caption) {
     if (!dom.artPreviewDialog) return;
+    clearAllPointerOverdrive(true);
     dom.artPreviewImg.src = src;
     dom.artPreviewImg.alt = `${caption} full-size concept illustration`;
     dom.artPreviewCaption.textContent = caption;
@@ -376,7 +439,7 @@
       return;
     }
     try {
-      localStorage.setItem(Engine.SAVE_KEY, JSON.stringify(state));
+      localStorage.setItem(Engine.SAVE_KEY, Engine.serializeState(state));
       const savedAt = Date.now();
       lastSavedTickCount = state.tickCount || 0;
       dom.saveStatus.textContent = `Saved locally (${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
@@ -585,8 +648,9 @@
 
     for (const id of Engine.BUILDING_ORDER) {
       const def = Engine.BUILDING_DEFS[id];
+      const isOverdriveCapable = Engine.isOverdriveBuilding(id);
       const row = document.createElement('article');
-      row.className = 'building-row';
+      row.className = `building-row${isOverdriveCapable ? ' is-overdrive-capable' : ''}`;
       row.dataset.buildingId = id;
 
       const thumb = document.createElement('button');
@@ -597,8 +661,27 @@
       img.src = ART_PATHS[id];
       img.alt = `${def.name} concept illustration`;
       img.loading = def.requiresTech ? 'lazy' : 'eager';
+      if (isOverdriveCapable) {
+        img.draggable = false;
+      }
       thumb.appendChild(img);
-      thumb.addEventListener('click', () => openArtPreview(ART_PATHS[id], def.name));
+
+      if (isOverdriveCapable) {
+        let lastThumbPointerWasTouch = false;
+        thumb.addEventListener('pointerdown', (e) => {
+          lastThumbPointerWasTouch = e.pointerType === 'touch';
+        });
+        thumb.addEventListener('click', (e) => {
+          const isExplicitTouch = e.pointerType === 'touch';
+          const isExplicitMouseOrPen = e.pointerType === 'mouse' || e.pointerType === 'pen';
+          const fromTouch = isExplicitTouch || (!isExplicitMouseOrPen && lastThumbPointerWasTouch && e.detail !== 0);
+          lastThumbPointerWasTouch = false;
+          if (fromTouch) return;
+          openArtPreview(ART_PATHS[id], def.name);
+        });
+      } else {
+        thumb.addEventListener('click', () => openArtPreview(ART_PATHS[id], def.name));
+      }
 
       const info = document.createElement('div');
       info.className = 'building-info';
@@ -671,6 +754,129 @@
       statsInline.append(primaryWrap, powerWrap);
       info.append(titleRow, desc, statsInline);
 
+      let overdrive = null;
+      if (isOverdriveCapable) {
+        const odWrap = document.createElement('div');
+        odWrap.className = 'overdrive-meter';
+        odWrap.hidden = true;
+
+        const odHeader = document.createElement('div');
+        odHeader.className = 'overdrive-header';
+
+        const odLabelGroup = document.createElement('div');
+        odLabelGroup.className = 'overdrive-label-group';
+        const odLabel = document.createElement('span');
+        odLabel.className = 'overdrive-label';
+        odLabel.textContent = 'Overdrive';
+        const odRatePill = document.createElement('span');
+        odRatePill.className = 'overdrive-rate-pill';
+        odRatePill.hidden = true;
+
+        const odHints = document.createElement('span');
+        odHints.className = 'overdrive-hints';
+        const hintDesktop = document.createElement('span');
+        hintDesktop.className = 'overdrive-hint-desktop';
+        hintDesktop.textContent = 'Hover to boost';
+        const hintTouch = document.createElement('span');
+        hintTouch.className = 'overdrive-hint-touch';
+        hintTouch.textContent = 'Hold to boost';
+        odHints.append(hintDesktop, hintTouch);
+
+        odLabelGroup.append(odLabel, odRatePill, odHints);
+
+        const odValue = document.createElement('span');
+        odValue.className = 'overdrive-value';
+        odValue.textContent = '+0%';
+
+        odHeader.append(odLabelGroup, odValue);
+
+        const maxPct = Math.round(Engine.OVERDRIVE_MAX * 100);
+        const odTrack = document.createElement('div');
+        odTrack.className = 'overdrive-track';
+        odTrack.setAttribute('role', 'progressbar');
+        odTrack.setAttribute('aria-label', `${def.name} overdrive`);
+        odTrack.setAttribute('aria-valuemin', '0');
+        odTrack.setAttribute('aria-valuemax', String(maxPct));
+        odTrack.setAttribute('aria-valuenow', '0');
+        odTrack.setAttribute('aria-valuetext', `+0% production (max +${maxPct}%)`);
+
+        const odFill = document.createElement('div');
+        odFill.className = 'overdrive-fill';
+        odTrack.appendChild(odFill);
+
+        odWrap.append(odHeader, odTrack);
+        info.appendChild(odWrap);
+
+        overdrive = {
+          wrap: odWrap,
+          label: odLabel,
+          ratePill: odRatePill,
+          hints: odHints,
+          hintDesktop,
+          hintTouch,
+          value: odValue,
+          track: odTrack,
+          fill: odFill
+        };
+
+        row.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'touch') return;
+          hoveredDesktopBuildingId = id;
+          syncOverdriveTarget(true);
+        });
+        row.addEventListener('pointerleave', (e) => {
+          if (e.pointerType === 'touch') return;
+          if (hoveredDesktopBuildingId === id) {
+            hoveredDesktopBuildingId = null;
+            syncOverdriveTarget(true);
+          }
+        });
+        row.addEventListener('pointerdown', (e) => {
+          if (e.pointerType !== 'touch') return;
+          if (e.target && e.target.closest && e.target.closest('button:not(.building-thumb)')) return;
+          cancelTouchHold(false);
+          const hold = {
+            buildingId: id,
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            engaged: false,
+            timerId: null
+          };
+          hold.timerId = setTimeout(() => {
+            if (touchHoldState !== hold) return;
+            hold.timerId = null;
+            hold.engaged = true;
+            syncOverdriveTarget(true);
+          }, TOUCH_HOLD_DELAY_MS);
+          touchHoldState = hold;
+        });
+        row.addEventListener('pointermove', (e) => {
+          if (!touchHoldState || touchHoldState.pointerId !== e.pointerId) return;
+          const dist = Math.hypot(e.clientX - touchHoldState.startX, e.clientY - touchHoldState.startY);
+          if (!touchHoldState.engaged && dist > TOUCH_SCROLL_CANCEL_PX) {
+            cancelTouchHold(false);
+          } else if (touchHoldState.engaged && dist > TOUCH_ENGAGED_CANCEL_PX) {
+            cancelTouchHold(true);
+          }
+        });
+        row.addEventListener('pointerup', (e) => {
+          if (touchHoldState && touchHoldState.pointerId === e.pointerId) {
+            cancelTouchHold(touchHoldState.engaged);
+          }
+        });
+        row.addEventListener('pointercancel', (e) => {
+          if (touchHoldState && touchHoldState.pointerId === e.pointerId) {
+            cancelTouchHold(touchHoldState.engaged);
+          }
+        });
+        row.addEventListener('contextmenu', (e) => {
+          if (touchHoldState || (window.matchMedia && window.matchMedia('(hover: none)').matches)) {
+            e.preventDefault();
+          }
+        });
+      }
+
       const actionCol = document.createElement('div');
       actionCol.className = 'building-action-col';
       const costList = document.createElement('div');
@@ -704,6 +910,7 @@
         primaryValue,
         powerWrap,
         powerValue,
+        overdrive,
         costList,
         actionBtn,
         progress
@@ -835,16 +1042,19 @@
     dom.resFerrite.textContent = fmt(planet.resources.ferrite);
     dom.capFerrite.textContent = fmt(derived.caps.ferrite);
     dom.rateFerrite.textContent = `+${fmtRate(derived.ratesPerTick.ferrite)}/5s`;
+    dom.rateFerrite.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.ferrite > 1e-6));
 
     dom.silicatesItem.hidden = !(state.tech.silicates_and_storage || isUnlockAll);
     dom.resSilicates.textContent = fmt(planet.resources.silicates);
     dom.capSilicates.textContent = fmt(derived.caps.silicates);
     dom.rateSilicates.textContent = `+${fmtRate(derived.ratesPerTick.silicates)}/5s`;
+    dom.rateSilicates.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.silicates > 1e-6));
 
     dom.volatilesItem.hidden = !(state.tech.volatiles || isUnlockAll);
     dom.resVolatiles.textContent = fmt(planet.resources.volatiles);
     dom.capVolatiles.textContent = fmt(derived.caps.volatiles);
     dom.rateVolatiles.textContent = `+${fmtRate(derived.ratesPerTick.volatiles)}/5s`;
+    dom.rateVolatiles.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.volatiles > 1e-6));
 
     planetMarquee.sync();
   }
@@ -852,6 +1062,8 @@
   function updateBuildings(planet, derived, orbitalDerived) {
     const activeBuilds = planet.activeBuilds || {};
     const liftEntry = orbitalDerived.planetUplifts[planet.id] || null;
+    const activeOverdriveCount = Engine.getActiveOverdriveCount(state);
+    const decayRate = Engine.getOverdriveDecayRate(activeOverdriveCount);
 
     for (const id of Engine.BUILDING_ORDER) {
       const def = Engine.BUILDING_DEFS[id];
@@ -878,10 +1090,12 @@
         const perLv = def.baseOutput * planet.multipliers.power;
         refs.primaryLabel.textContent = 'Output:';
         refs.primaryValue.textContent = `+${(level * perLv).toFixed(1)} MW (+${perLv.toFixed(1)}/Lv)`;
+        refs.primaryValue.classList.remove('is-overdrive-boosted');
       } else if (id === 'storage_depot') {
         const nextCap = Engine.getUnifiedStorageCap(level + 1);
         refs.primaryLabel.textContent = 'Capacity:';
         refs.primaryValue.textContent = `${fmt(derived.cap)} each (next: ${fmt(nextCap)})`;
+        refs.primaryValue.classList.remove('is-overdrive-boosted');
       } else if (id === 'space_elevator') {
         const built = level >= 1;
         const enabled = planet.elevatorEnabled !== false;
@@ -905,11 +1119,64 @@
           refs.primaryLabel.textContent = 'Status:';
           refs.primaryValue.textContent = 'Awaiting Construction';
         }
+        refs.primaryValue.classList.remove('is-overdrive-boosted');
       } else {
         const resKey = def.outputResource;
         const perLv = def.baseOutput * planet.multipliers[resKey] * derived.gridEfficiency;
+        const od = Engine.getBuildingOverdrive(planet, id);
+        const odMult = 1 + od;
         refs.primaryLabel.textContent = 'Output:';
-        refs.primaryValue.textContent = `${fmtRate(level * perLv)}/5s (+${fmtRate(perLv)}/Lv)`;
+        refs.primaryValue.textContent = `${fmtRate(level * perLv * odMult)}/5s (+${fmtRate(perLv)}/Lv)`;
+        refs.primaryValue.classList.toggle('is-overdrive-boosted', level >= 1 && od > 1e-6);
+
+        if (refs.overdrive) {
+          const isBuilt = level >= 1;
+          refs.overdrive.wrap.hidden = !isBuilt;
+          const isTargeted = Boolean(
+            isBuilt &&
+            state.overdriveTarget &&
+            state.overdriveTarget.planetId === planet.id &&
+            state.overdriveTarget.buildingId === id
+          );
+          const isActive = isBuilt && od > 1e-6;
+          const isOdMax = isBuilt && od >= Engine.OVERDRIVE_MAX - 1e-6;
+          const maxPct = Math.round(Engine.OVERDRIVE_MAX * 100);
+          const pctInt = Math.min(maxPct, Math.round(od * 100));
+          const fillPct = Math.min(100, Math.max(0, (od / Engine.OVERDRIVE_MAX) * 100));
+
+          refs.row.classList.toggle('is-overdriving', isTargeted);
+          refs.row.classList.toggle('is-overdrive-active', isActive);
+          refs.row.classList.toggle('is-overdrive-max', isOdMax);
+
+          refs.overdrive.fill.style.width = `${fillPct.toFixed(2)}%`;
+          refs.overdrive.track.setAttribute('aria-valuenow', String(pctInt));
+          refs.overdrive.track.setAttribute('aria-valuetext', `+${pctInt}% production (max +${maxPct}%)`);
+          refs.overdrive.value.textContent = `+${pctInt}%`;
+
+          const pill = refs.overdrive.ratePill;
+          pill.className = 'overdrive-rate-pill';
+          if (isTargeted && isOdMax) {
+            pill.hidden = false;
+            pill.textContent = 'MAX';
+            pill.classList.add('is-max');
+            refs.overdrive.hints.hidden = true;
+          } else if (isTargeted) {
+            pill.hidden = false;
+            pill.textContent = `+${Math.round(Engine.OVERDRIVE_GAIN_RATE * 100)}%/s`;
+            pill.classList.add('is-charging');
+            refs.overdrive.hints.hidden = true;
+          } else if (isActive) {
+            pill.hidden = false;
+            pill.textContent = `-${Math.round(decayRate * 100)}%/s`;
+            pill.classList.add('is-decaying');
+            if (activeOverdriveCount >= 2) pill.classList.add('is-fast-decay');
+            refs.overdrive.hints.hidden = true;
+          } else {
+            pill.hidden = true;
+            pill.textContent = '';
+            refs.overdrive.hints.hidden = false;
+          }
+        }
       }
 
       if (def.powerDrawPerLevel > 0) {
@@ -1521,6 +1788,7 @@
 
     if (result.completedBuildings.length > 0) {
       renderPlanetHeader();
+      syncOverdriveTarget(false);
     }
 
     const techPanel = document.getElementById('panel-tech');
@@ -1540,6 +1808,7 @@
   function maybeShowVictoryModal() {
     if (!state.milestoneWon || victoryModalShown) return;
     victoryModalShown = true;
+    clearAllPointerOverdrive(true);
     if (!dom.victoryDialog.open) {
       dom.victoryDialog.showModal();
     }
@@ -1547,6 +1816,7 @@
 
   function maybeShowOfflineModal(report) {
     if (!report || report.elapsedSec < 30) return;
+    clearAllPointerOverdrive(true);
     dom.offlineElapsedText.textContent = report.capped
       ? 'Away for over 24 hours — simulated the maximum 24h offline catch-up up to your storage caps.'
       : `Your colony ran automatically for ${fmtDuration(report.elapsedSec)} while you were away.`;
@@ -1611,6 +1881,9 @@
 
   function selectTab(tab) {
     if (!tab || tab.hidden) return;
+    if (tab.id !== 'tab-planet') {
+      clearAllPointerOverdrive(true);
+    }
     for (const t of dom.tabs) {
       const active = t === tab;
       t.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -1660,6 +1933,7 @@
 
   function resetGame(customSeed) {
     saveWriteLocked = false;
+    clearAllPointerOverdrive(false);
     state = checkpointId !== null
       ? Engine.createCheckpointGame(checkpointId, customSeed, Date.now())
       : Engine.createNewGame(customSeed, Date.now());
@@ -1745,6 +2019,7 @@
     });
 
     const openResetModal = () => {
+      clearAllPointerOverdrive(true);
       dom.customSeedInput.value = '';
       dom.resetDialog.showModal();
     };
@@ -1752,6 +2027,7 @@
 
     if (dom.planetSelect) {
       dom.planetSelect.addEventListener('change', () => {
+        clearAllPointerOverdrive(true);
         selectedPlanetId = dom.planetSelect.value;
         const colonized = Engine.getPlanetById(state, selectedPlanetId);
         if (colonized) {
@@ -1775,6 +2051,7 @@
     if (dom.colonizePlanetBtn) {
       dom.colonizePlanetBtn.addEventListener('click', () => {
         const now = Date.now();
+        clearAllPointerOverdrive(true, now);
         flushPendingTick(now);
         const newPlanet = Engine.colonizePlanet(state, selectedPlanetId, now);
         if (!newPlanet) return;
@@ -1834,6 +2111,11 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
+        clearAllPointerOverdrive(false);
+        if (state && !saveWriteLocked) {
+          Engine.resetAllOverdrive(state);
+          updateUI();
+        }
         saveState();
       } else if (document.visibilityState === 'visible' && state && !saveWriteLocked) {
         const now = Date.now();
@@ -1843,6 +2125,15 @@
         }
       }
     });
+
+    window.addEventListener('blur', () => clearAllPointerOverdrive(true));
+    const releaseWindowTouchHold = (e) => {
+      if (touchHoldState && touchHoldState.pointerId === e.pointerId) {
+        cancelTouchHold(touchHoldState.engaged);
+      }
+    };
+    window.addEventListener('pointerup', releaseWindowTouchHold);
+    window.addEventListener('pointercancel', releaseWindowTouchHold);
 
     for (const m of marquees) m.bind();
 
