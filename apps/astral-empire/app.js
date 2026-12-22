@@ -200,7 +200,8 @@
       ctx.planet &&
       buildingId &&
       Engine.isOverdriveBuilding(buildingId) &&
-      (ctx.planet.buildings[buildingId] || 0) >= 1
+      (ctx.planet.buildings[buildingId] || 0) >= 1 &&
+      !Engine.isPlanetBrownout(ctx.planet)
     );
     const desiredPlanetId = valid ? ctx.planet.id : null;
     const desiredBuildingId = valid ? buildingId : null;
@@ -631,6 +632,7 @@
     Engine.setSpaceElevatorEnabled(state, planet.elevatorEnabled === false, planet.id, now);
     const wonNow = !wasWon && state.milestoneWon;
     renderPlanetHeader();
+    syncOverdriveTarget(false);
     updateUI();
     saveState();
     if (wonNow) {
@@ -1123,7 +1125,8 @@
       } else {
         const resKey = def.outputResource;
         const perLv = def.baseOutput * planet.multipliers[resKey] * derived.gridEfficiency;
-        const od = Engine.getBuildingOverdrive(planet, id);
+        const isBrownout = Boolean(derived.isBrownout);
+        const od = isBrownout ? 0 : Engine.getBuildingOverdrive(planet, id);
         const odMult = 1 + od;
         refs.primaryLabel.textContent = 'Output:';
         refs.primaryValue.textContent = `${fmtRate(level * perLv * odMult)}/5s (+${fmtRate(perLv)}/Lv)`;
@@ -1132,8 +1135,10 @@
         if (refs.overdrive) {
           const isBuilt = level >= 1;
           refs.overdrive.wrap.hidden = !isBuilt;
+          refs.overdrive.wrap.classList.toggle('is-brownout', isBuilt && isBrownout);
           const isTargeted = Boolean(
             isBuilt &&
+            !isBrownout &&
             state.overdriveTarget &&
             state.overdriveTarget.planetId === planet.id &&
             state.overdriveTarget.buildingId === id
@@ -1150,12 +1155,20 @@
 
           refs.overdrive.fill.style.width = `${fillPct.toFixed(2)}%`;
           refs.overdrive.track.setAttribute('aria-valuenow', String(pctInt));
-          refs.overdrive.track.setAttribute('aria-valuetext', `+${pctInt}% production (max +${maxPct}%)`);
+          refs.overdrive.track.setAttribute(
+            'aria-valuetext',
+            isBrownout ? 'Disabled during brownout' : `+${pctInt}% production (max +${maxPct}%)`
+          );
           refs.overdrive.value.textContent = `+${pctInt}%`;
 
           const pill = refs.overdrive.ratePill;
           pill.className = 'overdrive-rate-pill';
-          if (isTargeted && isOdMax) {
+          if (isBrownout) {
+            pill.hidden = false;
+            pill.textContent = 'Disabled — brownout';
+            pill.classList.add('is-brownout');
+            refs.overdrive.hints.hidden = true;
+          } else if (isTargeted && isOdMax) {
             pill.hidden = false;
             pill.textContent = 'MAX';
             pill.classList.add('is-max');

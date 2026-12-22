@@ -19,6 +19,7 @@ const {
   OVERDRIVE_MAX,
   OVERDRIVE_GAIN_RATE,
   OVERDRIVE_BASE_DECAY_RATE,
+  OVERDRIVE_DECAY_STEP,
   PLANET_ORBITS,
   STARTER_PLANET_MULTIPLIER,
   SYSTEM_MIN_PLANETS,
@@ -69,6 +70,7 @@ const {
   getElevatorUpkeepPerTick,
   getElevatorLiftCapPerTick,
   waterFillEqualShare,
+  isPlanetBrownout,
   isOverdriveBuilding,
   getBuildingOverdrive,
   getActiveOverdriveCount,
@@ -1180,6 +1182,7 @@ describe('AstralEngine — Overdrive', () => {
     assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
     assert.equal(getDerivedRates(home).ratesPerTick.ferrite, BASE_FERRITE_TRICKLE);
 
+    home.buildings.solar = 3;
     home.buildings.ferrite_miner = 2;
     home.buildings.silicate_extractor = 1;
     home.buildings.volatile_harvester = 1;
@@ -1239,7 +1242,14 @@ describe('AstralEngine — Overdrive', () => {
     approxEqual(res.gained.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX) - upkeepFerrite, 1e-6);
   });
 
-  it('decays globally across planets at 2^(n-1)%/s with step-size invariance across zero crossings', () => {
+  it('decays globally across planets at linear (2n-1)%/s with step-size invariance across zero crossings', () => {
+    assert.equal(getOverdriveDecayRate(0), 0);
+    approxEqual(getOverdriveDecayRate(1), 0.01);
+    approxEqual(getOverdriveDecayRate(2), 0.03);
+    approxEqual(getOverdriveDecayRate(3), 0.05);
+    approxEqual(getOverdriveDecayRate(4), 0.07);
+    assert.equal(OVERDRIVE_DECAY_STEP, 0.02);
+
     // 1) Single active unhovered decays at 1%/s
     const s1 = createCheckpointGame(1, 'AE-OD-DECAY1', 1000);
     const h1 = getActivePlanet(s1);
@@ -1249,15 +1259,15 @@ describe('AstralEngine — Overdrive', () => {
     tick(s1, 5, 6000);
     approxEqual(getBuildingOverdrive(h1, 'ferrite_miner'), 0.15);
 
-    // 2) Hovering B while A is at 0.20 decays A at 2%/s and matches 15x1s ticks exactly
+    // 2) Hovering B while A is at 0.21 decays A at 3%/s and matches 15x1s ticks exactly
     const bulk = createCheckpointGame(1, 'AE-OD-INVARIANCE', 1000);
     const stepped = createCheckpointGame(1, 'AE-OD-INVARIANCE', 1000);
     for (const s of [bulk, stepped]) {
       const p = getActivePlanet(s);
-      p.overdrive.ferrite_miner = 0.2;
+      p.overdrive.ferrite_miner = 0.21;
       assert.equal(setOverdriveTarget(s, p.id, 'silicate_extractor'), true);
       assert.equal(getActiveOverdriveCount(s), 2);
-      assert.equal(getOverdriveDecayRate(2), 0.02);
+      assert.equal(getOverdriveDecayRate(2), 0.03);
     }
 
     tick(bulk, 15, 16000);
@@ -1276,27 +1286,81 @@ describe('AstralEngine — Overdrive', () => {
       getBuildingOverdrive(getActivePlanet(stepped), 'silicate_extractor')
     );
 
-    // 3) 3 active buildings across 2 colonized planets decay at 4%/s -> 2%/s -> 1%/s
+    // 3) 3 active buildings across 2 colonized planets decay at 5%/s -> 3%/s -> 1%/s
     const multi = createCheckpointGame(2, 'AE-OD-MULTI', 1000);
     const home = multi.planets[0];
     const targetDef = getUncolonizedPlanets(multi, 0)[0];
     const colony = colonizePlanet(multi, targetDef.id, 1000);
     assert.ok(colony);
     colony.buildings.ferrite_miner = 1;
+    colony.buildings.solar = 1;
 
-    home.overdrive.ferrite_miner = 0.08;
-    home.overdrive.silicate_extractor = 0.12;
-    colony.overdrive.ferrite_miner = 0.20;
+    home.overdrive.ferrite_miner = 0.10;
+    home.overdrive.silicate_extractor = 0.16;
+    colony.overdrive.ferrite_miner = 0.25;
     assert.equal(getActiveOverdriveCount(multi), 3);
-    assert.equal(getOverdriveDecayRate(3), 0.04);
+    assert.equal(getOverdriveDecayRate(3), 0.05);
 
-    // First 2s at 4%/s: home.ferrite -> 0, home.silicate -> 0.04, colony.ferrite -> 0.12
-    // Next 2s at 2%/s: home.silicate -> 0, colony.ferrite -> 0.08
-    // Final 3s at 1%/s: colony.ferrite -> 0.05
+    // First 2s at 5%/s: home.ferrite -> 0, home.silicate -> 0.06, colony.ferrite -> 0.15
+    // Next 2s at 3%/s: home.silicate -> 0, colony.ferrite -> 0.09
+    // Final 3s at 1%/s: colony.ferrite -> 0.06
     tick(multi, 7, 8000);
     approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), 0);
     approxEqual(getBuildingOverdrive(home, 'silicate_extractor'), 0);
-    approxEqual(getBuildingOverdrive(colony, 'ferrite_miner'), 0.05);
+    approxEqual(getBuildingOverdrive(colony, 'ferrite_miner'), 0.06);
+  });
+
+  it('disables and resets Overdrive during brownout without affecting healthy planets', () => {
+    const state = createCheckpointGame(2, 'AE-OD-BROWNOUT', 1000);
+    const home = state.planets[0];
+    const targetDef = getUncolonizedPlanets(state, 0)[0];
+    const colony = colonizePlanet(state, targetDef.id, 1000);
+    assert.ok(colony);
+    colony.buildings.solar = 2;
+    colony.buildings.ferrite_miner = 1;
+
+    // Healthy homeworld can use Overdrive normally
+    assert.equal(isPlanetBrownout(home), false);
+    home.overdrive.ferrite_miner = 0.2;
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), true);
+    assert.equal(getActiveOverdriveCount(state), 1);
+
+    // Completing a Space Elevator upgrade that causes brownout resets home Overdrive
+    // while leaving colony Overdrive intact and unaffected in global count
+    colony.overdrive.ferrite_miner = 0.15;
+    assert.equal(getActiveOverdriveCount(state), 2);
+    home.activeBuilds.space_elevator = { progress: 4, duration: 5, targetLevel: 2 };
+    tick(state, 2, 3000);
+    assert.equal(isPlanetBrownout(home), true);
+    assert.equal(state.overdriveTarget, null);
+    assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    assert.equal(home.overdrive.ferrite_miner, 0);
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), false);
+    assert.equal(getActiveOverdriveCount(state), 1);
+    assert.ok(getBuildingOverdrive(colony, 'ferrite_miner') > 0);
+
+    // Turning Space Elevator OFF resolves brownout so Overdrive works on home again
+    setSpaceElevatorEnabled(state, false, home.id, 4000);
+    assert.equal(isPlanetBrownout(home), false);
+    assert.equal(setOverdriveTarget(state, home.id, 'ferrite_miner'), true);
+    tick(state, 5, 9000);
+    approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), 0.05);
+
+    // Turning Space Elevator back ON into brownout resets home Overdrive immediately
+    setSpaceElevatorEnabled(state, true, home.id, 10000);
+    assert.equal(isPlanetBrownout(home), true);
+    assert.equal(state.overdriveTarget, null);
+    assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    assert.equal(home.overdrive.ferrite_miner, 0);
+
+    // Raw brownout planet also cannot gain overdrive via tick() or affect healthy planet count
+    colony.overdrive.ferrite_miner = 0.2;
+    home.overdrive.ferrite_miner = 0.3;
+    assert.equal(getBuildingOverdrive(home, 'ferrite_miner'), 0);
+    assert.equal(getActiveOverdriveCount(state), 1);
+    tick(state, 3, 13000);
+    assert.equal(home.overdrive.ferrite_miner, 0);
+    approxEqual(getBuildingOverdrive(colony, 'ferrite_miner'), 0.17);
   });
 
   it('excludes Overdrive from serialized saves, ignores saved Overdrive on load, and zeroes it offline', () => {
