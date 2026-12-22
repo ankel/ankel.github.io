@@ -26,6 +26,16 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (deep sunlit space with no planet horizon, 3 massive PV wings beaming a focused power laser) |
 | **2** | Orbital Storage | `assets/art/orbital_storage.jpg` | **Deep Eclipse Night** (planet shadow orbit, warm amber docking bays and cool cyan beacon trusses) |
 
+## Orbital Fleet Artwork
+| Ship | File | Lighting |
+| :--- | :--- | :--- |
+| Colony Ship | `assets/art/colony_ship.jpg` | **Deep Starry Space** (planetless backdrop, sweeping platinum-silver solar sails with faint champagne-gold highlights, detachable Colony Lander pod, cyan aft ion thrusters) |
+
+## Colonization Descent Artwork
+| Context | File | Lighting |
+| :--- | :--- | :--- |
+| Uncolonized Planet Survey / Colonize Action | `assets/art/colonize_shuttle.jpg` | **Stormy Twilight Descent** (`16:9`, wide-wing wedge shuttle pitching slightly downward through generic clouds, dark lightning-lit storm clouds behind) |
+
 ## Victory Illustration
 - **Milestone 1 Complete**: `assets/art/victory_homeworld.jpg` (`4:3`, `1024×768`) — observation deck overlooking an orbital ring and the unified homeworld, paired with the Tsiolkovsky epilogue.
 

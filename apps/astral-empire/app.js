@@ -33,13 +33,21 @@
     volatile_harvester: 'assets/art/volatile_harvester.jpg',
     space_elevator: 'assets/art/space_elevator.jpg',
     solar_satellites: 'assets/art/solar_satellites.jpg',
-    orbital_storage: 'assets/art/orbital_storage.jpg'
+    orbital_storage: 'assets/art/orbital_storage.jpg',
+    colony_ship: 'assets/art/colony_ship.jpg',
+    colonize_shuttle: 'assets/art/colonize_shuttle.jpg'
   };
 
   const RESOURCE_LABELS = {
     ferrite: 'Ferrite',
     silicates: 'Silicates',
     volatiles: 'Volatiles'
+  };
+
+  const RESOURCE_SHORT_LABELS = {
+    ferrite: 'Fer',
+    silicates: 'Sil',
+    volatiles: 'Vol'
   };
 
   const LIFT_STATUS_META = {
@@ -54,15 +62,21 @@
 
   const dom = {
     tierPill: document.getElementById('tierPill'),
-    planetSelectorBar: document.getElementById('planetSelectorBar'),
+    planetSelectorWrap: document.getElementById('planetSelectorWrap'),
+    planetSelect: document.getElementById('planetSelect'),
     planetName: document.getElementById('planetName'),
     planetClass: document.getElementById('planetClass'),
+    planetStatusBadge: document.getElementById('planetStatusBadge'),
+    planetColonizedView: document.getElementById('planetColonizedView'),
+    planetUncolonizedView: document.getElementById('planetUncolonizedView'),
+    uncolonizedHeroBtn: document.getElementById('uncolonizedHeroBtn'),
+    uncolonizedYieldsGrid: document.getElementById('uncolonizedYieldsGrid'),
+    colonizeShipStatus: document.getElementById('colonizeShipStatus'),
+    colonizePlanetBtn: document.getElementById('colonizePlanetBtn'),
     seedValue: document.getElementById('seedValue'),
     copySeedBtn: document.getElementById('copySeedBtn'),
     devModePill: document.getElementById('devModePill'),
     openResetBtn: document.getElementById('openResetBtn'),
-    victoryBanner: document.getElementById('victoryBanner'),
-    victoryOpenSolarBtn: document.getElementById('victoryOpenSolarBtn'),
 
     powerSupply: document.getElementById('powerSupply'),
     powerDemand: document.getElementById('powerDemand'),
@@ -108,10 +122,13 @@
     orbRateVolatiles: document.getElementById('orbRateVolatiles'),
     subtabStation: document.getElementById('subtab-station'),
     subtabLogistics: document.getElementById('subtab-logistics'),
+    subtabFleet: document.getElementById('subtab-fleet'),
     solarSubpanelStation: document.getElementById('solarSubpanelStation'),
     solarSubpanelLogistics: document.getElementById('solarSubpanelLogistics'),
+    solarSubpanelFleet: document.getElementById('solarSubpanelFleet'),
     stationBuildingsList: document.getElementById('stationBuildingsList'),
     solarLogisticsContent: document.getElementById('solarLogisticsContent'),
+    solarFleetContent: document.getElementById('solarFleetContent'),
 
     saveStatus: document.getElementById('saveStatus'),
     statsSummary: document.getElementById('statsSummary'),
@@ -146,7 +163,10 @@
   let stationBuildingEls = {};
   let logisticsEls = {};
   let lastLogisticsSig = '';
+  let lastFleetSig = '';
   let lastPlanetSelectorSig = '';
+  let lastSurveySig = '';
+  let selectedPlanetId = null;
   let activeSolarSubtab = 'station';
 
   const UI_TICK_INTERVAL_MS = 1000;
@@ -415,46 +435,76 @@
     return LIFT_STATUS_META[status] || LIFT_STATUS_META.not_built;
   }
 
+  function getSelectedPlanetContext() {
+    const systemPlanets = Engine.getSystemPlanets(state, 0);
+    if (!selectedPlanetId) {
+      selectedPlanetId = state.activePlanetId;
+    }
+    const colonized = Engine.getPlanetById(state, selectedPlanetId);
+    if (colonized) {
+      return { isColonized: true, planet: colonized, planetDef: null };
+    }
+    const uncolonizedDef = systemPlanets.find((p) => p && p.id === selectedPlanetId) || null;
+    if (uncolonizedDef) {
+      return { isColonized: false, planet: null, planetDef: uncolonizedDef };
+    }
+    const fallback = Engine.getActivePlanet(state);
+    if (fallback) {
+      selectedPlanetId = fallback.id;
+      return { isColonized: true, planet: fallback, planetDef: null };
+    }
+    return { isColonized: false, planet: null, planetDef: null };
+  }
+
   function renderPlanetSelector() {
-    if (!dom.planetSelectorBar) return;
-    if (state.planets.length < 2) {
-      dom.planetSelectorBar.hidden = true;
-      dom.planetSelectorBar.innerHTML = '';
-      lastPlanetSelectorSig = '';
+    if (!dom.planetSelectorWrap || !dom.planetSelect) return;
+    const showSelector = Boolean(state.solarStation.unlocked || isUnlockAll || state.planets.length > 1);
+    if (!showSelector) {
+      dom.planetSelectorWrap.hidden = true;
+      selectedPlanetId = state.activePlanetId;
       return;
     }
 
-    const sig = state.planets.map((p) => `${p.id}:${p.name}`).join('|') + `@${state.activePlanetId}`;
-    if (sig === lastPlanetSelectorSig) {
-      dom.planetSelectorBar.hidden = false;
-      return;
+    const systemPlanets = Engine.getSystemPlanets(state, 0);
+    const colonizedIds = new Set(state.planets.map((p) => p.id));
+    if (!selectedPlanetId || !systemPlanets.some((p) => p.id === selectedPlanetId)) {
+      selectedPlanetId = state.activePlanetId;
     }
-    lastPlanetSelectorSig = sig;
-    dom.planetSelectorBar.hidden = false;
-    dom.planetSelectorBar.innerHTML = '';
 
-    for (const p of state.planets) {
-      const btn = document.createElement('button');
-      const active = p.id === state.activePlanetId;
-      btn.type = 'button';
-      btn.className = `planet-pill interactive-scale${active ? ' is-active' : ''}`;
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      btn.textContent = p.name;
-      btn.addEventListener('click', () => {
-        if (Engine.setActivePlanet(state, p.id)) {
-          renderPlanetHeader();
-          updateUI();
-        }
-      });
-      dom.planetSelectorBar.appendChild(btn);
+    const sig = systemPlanets
+      .map((p) => `${p.id}:${colonizedIds.has(p.id) ? (p.isStarter ? 'H' : 'C') : 'U'}`)
+      .join('|');
+    if (sig !== lastPlanetSelectorSig) {
+      lastPlanetSelectorSig = sig;
+      dom.planetSelect.innerHTML = '';
+      for (const p of systemPlanets) {
+        const option = document.createElement('option');
+        option.value = p.id;
+        const status = colonizedIds.has(p.id)
+          ? (p.isStarter ? 'Homeworld' : 'Colonized')
+          : 'Uncolonized';
+        option.textContent = `${p.name} — ${status}`;
+        dom.planetSelect.appendChild(option);
+      }
+    }
+
+    dom.planetSelectorWrap.hidden = false;
+    if (dom.planetSelect.value !== selectedPlanetId) {
+      dom.planetSelect.value = selectedPlanetId;
     }
   }
 
   function renderPlanetHeader() {
-    const planet = Engine.getActivePlanet(state);
-    if (planet) {
-      dom.planetName.textContent = planet.name;
-      dom.planetClass.textContent = planet.classification;
+    renderPlanetSelector();
+    const ctx = getSelectedPlanetContext();
+    if (ctx.isColonized && ctx.planet) {
+      dom.planetName.textContent = ctx.planet.name;
+      dom.planetClass.textContent = ctx.planet.classification;
+      if (dom.planetStatusBadge) dom.planetStatusBadge.hidden = true;
+    } else if (ctx.planetDef) {
+      dom.planetName.textContent = ctx.planetDef.name;
+      dom.planetClass.textContent = ctx.planetDef.classification;
+      if (dom.planetStatusBadge) dom.planetStatusBadge.hidden = false;
     }
     dom.seedValue.textContent = state.seed;
 
@@ -477,7 +527,6 @@
       ? state.galaxy.systems[0].name
       : 'Local System';
     dom.solarSystemName.textContent = `${sysName} High Orbit`;
-    renderPlanetSelector();
   }
 
   function createProgressBar(ariaLabel) {
@@ -761,7 +810,8 @@
         const chip = document.createElement('span');
         const short = (resourcePool[key] || 0) + 1e-9 < amount;
         chip.className = `cost-chip${short ? ' is-short' : ''}`;
-        chip.textContent = `${fmt(amount)} ${RESOURCE_LABELS[key] || key}`;
+        chip.textContent = `${fmt(amount)} ${RESOURCE_SHORT_LABELS[key] || key}`;
+        chip.title = `${fmt(amount)} ${RESOURCE_LABELS[key] || key}`;
         container.appendChild(chip);
       }
       return;
@@ -966,6 +1016,164 @@
     }
 
     updateLogisticsPanel(orbitalDerived);
+    updateFleetPanel();
+  }
+
+  function updateFleetPanel() {
+    if (!dom.solarFleetContent) return;
+    const fleet = Engine.getOrbitalFleetList(state);
+    const uncolonized = Engine.getUncolonizedPlanets(state, 0);
+    const sig = `${fleet.map((s) => s.uid).join('|')}@${uncolonized.length}`;
+    if (sig === lastFleetSig) return;
+    lastFleetSig = sig;
+    dom.solarFleetContent.innerHTML = '';
+
+    if (fleet.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'tech-hint-box';
+      empty.textContent = 'No ships docked in high orbit. Build a 2nd Space Elevator on a colony to unlock the Orbital Shipyard.';
+      dom.solarFleetContent.appendChild(empty);
+      return;
+    }
+
+    for (const ship of fleet) {
+      const artPath = ART_PATHS[ship.type] || null;
+      const card = document.createElement('article');
+      card.className = 'building-row';
+      card.dataset.shipUid = ship.uid;
+
+      if (artPath) {
+        const thumb = document.createElement('button');
+        thumb.type = 'button';
+        thumb.className = 'building-thumb';
+        thumb.setAttribute('aria-label', `View full-size ${ship.name} artwork`);
+        const img = document.createElement('img');
+        img.src = artPath;
+        img.alt = `${ship.name} concept illustration`;
+        img.loading = 'lazy';
+        thumb.appendChild(img);
+        thumb.addEventListener('click', () => openArtPreview(artPath, ship.name));
+        card.appendChild(thumb);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'building-info';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'building-title-row';
+      const title = document.createElement('h2');
+      title.className = 'building-name';
+      title.textContent = ship.name;
+      const rolePill = document.createElement('span');
+      rolePill.className = 'level-pill';
+      rolePill.textContent = ship.role;
+      const statusBadge = document.createElement('span');
+      statusBadge.className = 'lift-status-badge is-lifting';
+      statusBadge.textContent = ship.status;
+      titleRow.append(title, rolePill, statusBadge);
+
+      const desc = document.createElement('p');
+      desc.className = 'building-desc';
+      desc.textContent = ship.shortDesc;
+      info.append(titleRow, desc);
+
+      const actions = document.createElement('div');
+      actions.className = 'building-action-col';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary interactive-scale';
+      if (uncolonized.length > 0) {
+        btn.textContent = 'Choose Planet…';
+        btn.addEventListener('click', () => {
+          const target = uncolonized[0];
+          selectedPlanetId = target.id;
+          renderPlanetHeader();
+          updateUI();
+          selectTab(document.getElementById('tab-planet'));
+          if (dom.planetSelect && !dom.planetSelectorWrap.hidden) {
+            dom.planetSelect.focus();
+          }
+        });
+      } else {
+        btn.disabled = true;
+        btn.textContent = 'All Planets Colonized';
+      }
+      actions.appendChild(btn);
+
+      card.append(info, actions);
+      dom.solarFleetContent.appendChild(card);
+    }
+  }
+
+  function updateUncolonizedPanel(planetDef) {
+    if (!dom.uncolonizedYieldsGrid || !dom.colonizePlanetBtn || !dom.colonizeShipStatus) return;
+    if (lastSurveySig !== planetDef.id) {
+      lastSurveySig = planetDef.id;
+      dom.uncolonizedYieldsGrid.innerHTML = '';
+
+      const items = [
+        {
+          dot: 'power',
+          label: 'Power',
+          mult: planetDef.multipliers.power,
+          rate: `${(Engine.BUILDING_DEFS.solar.baseOutput * planetDef.multipliers.power).toFixed(1)} MW/Lv`
+        },
+        {
+          dot: 'ferrite',
+          label: 'Fer',
+          mult: planetDef.multipliers.ferrite,
+          rate: `${fmtRate(Engine.BUILDING_DEFS.ferrite_miner.baseOutput * planetDef.multipliers.ferrite)}/5s`
+        },
+        {
+          dot: 'silicates',
+          label: 'Sil',
+          mult: planetDef.multipliers.silicates,
+          rate: `${fmtRate(Engine.BUILDING_DEFS.silicate_extractor.baseOutput * planetDef.multipliers.silicates)}/5s`
+        },
+        {
+          dot: 'volatiles',
+          label: 'Vol',
+          mult: planetDef.multipliers.volatiles,
+          rate: `${fmtRate(Engine.BUILDING_DEFS.volatile_harvester.baseOutput * planetDef.multipliers.volatiles)}/5s`
+        }
+      ];
+
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'survey-yield-card';
+
+        const top = document.createElement('div');
+        top.className = 'survey-yield-top';
+        const label = document.createElement('span');
+        label.className = 'survey-yield-label';
+        const dot = document.createElement('span');
+        dot.className = `storage-dot ${item.dot}`;
+        dot.setAttribute('aria-hidden', 'true');
+        label.append(dot, document.createTextNode(item.label));
+
+        const badge = document.createElement('span');
+        badge.className = 'yield-badge';
+        setYieldBadge(badge, item.mult);
+        top.append(label, badge);
+
+        const rate = document.createElement('div');
+        rate.className = 'survey-yield-rate';
+        rate.textContent = item.rate;
+
+        card.append(top, rate);
+        dom.uncolonizedYieldsGrid.appendChild(card);
+      }
+    }
+
+    const dockedColonyShips = Math.floor(
+      (state.solarStation && state.solarStation.ships && state.solarStation.ships.colony_ship) || 0
+    );
+    const canColonize = Engine.canColonizePlanet(state, planetDef.id);
+    dom.colonizeShipStatus.textContent = dockedColonyShips > 0
+      ? `Docked Colony Ships: ${dockedColonyShips} — deploys a Colony Lander with ${Engine.COLONY_STARTER_FERRITE} Fer.`
+      : 'No Colony Ship docked — build a 2nd Space Elevator to unlock Orbital Shipyard.';
+    dom.colonizePlanetBtn.disabled = !canColonize;
+    dom.colonizePlanetBtn.textContent = `Colonize ${planetDef.name}`;
   }
 
   function updateLogisticsPanel(orbitalDerived) {
@@ -1016,7 +1224,7 @@
 
       const note = document.createElement('div');
       note.className = 'tech-hint-box';
-      note.textContent = 'Orbital Drop Pods (Orbit → Planets) unlock in a future Milestone 2 update.';
+      note.textContent = 'Colonize a 2nd planet to unlock Orbital Drop Pods (coming in the next update).';
       dom.solarLogisticsContent.appendChild(note);
     }
 
@@ -1259,16 +1467,22 @@
   }
 
   function updateUI() {
-    const planet = Engine.getActivePlanet(state);
-    if (!planet) return;
-    const derived = Engine.getDerivedRates(planet);
     const orbitalDerived = Engine.getOrbitalDerivedRates(state);
-    updateStorageLine(planet, derived);
-    updateBuildings(planet, derived, orbitalDerived);
+    const ctx = getSelectedPlanetContext();
+    if (ctx.isColonized && ctx.planet) {
+      if (dom.planetColonizedView) dom.planetColonizedView.hidden = false;
+      if (dom.planetUncolonizedView) dom.planetUncolonizedView.hidden = true;
+      const derived = Engine.getDerivedRates(ctx.planet);
+      updateStorageLine(ctx.planet, derived);
+      updateBuildings(ctx.planet, derived, orbitalDerived);
+    } else if (ctx.planetDef) {
+      if (dom.planetColonizedView) dom.planetColonizedView.hidden = true;
+      if (dom.planetUncolonizedView) dom.planetUncolonizedView.hidden = false;
+      updateUncolonizedPanel(ctx.planetDef);
+    }
     updateSolarTab(orbitalDerived);
     updateTechPanelProgressOnly();
 
-    dom.victoryBanner.hidden = !state.milestoneWon;
     dom.statsSummary.textContent = `Play time: ${fmtDuration(state.stats.playTimeSeconds)}`;
   }
 
@@ -1377,12 +1591,21 @@
   function selectSolarSubtab(subtab) {
     activeSolarSubtab = subtab;
     const isStation = subtab === 'station';
+    const isLogistics = subtab === 'logistics';
+    const isFleet = subtab === 'fleet';
+
     dom.subtabStation.classList.toggle('is-active', isStation);
     dom.subtabStation.setAttribute('aria-pressed', isStation ? 'true' : 'false');
-    dom.subtabLogistics.classList.toggle('is-active', !isStation);
-    dom.subtabLogistics.setAttribute('aria-pressed', !isStation ? 'true' : 'false');
+    dom.subtabLogistics.classList.toggle('is-active', isLogistics);
+    dom.subtabLogistics.setAttribute('aria-pressed', isLogistics ? 'true' : 'false');
+    if (dom.subtabFleet) {
+      dom.subtabFleet.classList.toggle('is-active', isFleet);
+      dom.subtabFleet.setAttribute('aria-pressed', isFleet ? 'true' : 'false');
+    }
+
     dom.solarSubpanelStation.hidden = !isStation;
-    dom.solarSubpanelLogistics.hidden = isStation;
+    dom.solarSubpanelLogistics.hidden = !isLogistics;
+    if (dom.solarSubpanelFleet) dom.solarSubpanelFleet.hidden = !isFleet;
     requestAnimationFrame(() => solarMarquee.sync());
   }
 
@@ -1430,6 +1653,9 @@
 
     dom.subtabStation.addEventListener('click', () => selectSolarSubtab('station'));
     dom.subtabLogistics.addEventListener('click', () => selectSolarSubtab('logistics'));
+    if (dom.subtabFleet) {
+      dom.subtabFleet.addEventListener('click', () => selectSolarSubtab('fleet'));
+    }
   }
 
   function resetGame(customSeed) {
@@ -1440,7 +1666,10 @@
     lastFrameAt = state.lastTickAt;
     lastSavedTickCount = state.tickCount || 0;
     lastLogisticsSig = '';
+    lastFleetSig = '';
     lastPlanetSelectorSig = '';
+    lastSurveySig = '';
+    selectedPlanetId = state.activePlanetId;
     victoryModalShown = false;
     pendingVictoryAfterOffline = false;
     try {
@@ -1520,11 +1749,48 @@
       dom.resetDialog.showModal();
     };
     dom.openResetBtn.addEventListener('click', openResetModal);
-    dom.victoryOpenSolarBtn.addEventListener('click', () => {
-      if (!dom.tabSolar.hidden) {
-        selectTab(dom.tabSolar);
-      }
-    });
+
+    if (dom.planetSelect) {
+      dom.planetSelect.addEventListener('change', () => {
+        selectedPlanetId = dom.planetSelect.value;
+        const colonized = Engine.getPlanetById(state, selectedPlanetId);
+        if (colonized) {
+          Engine.setActivePlanet(state, colonized.id);
+          saveState();
+        }
+        renderPlanetHeader();
+        updateUI();
+        if (colonized) {
+          requestAnimationFrame(() => planetMarquee.sync());
+        }
+      });
+    }
+
+    if (dom.uncolonizedHeroBtn) {
+      dom.uncolonizedHeroBtn.addEventListener('click', () => {
+        openArtPreview(ART_PATHS.colonize_shuttle, 'Colonization Shuttle');
+      });
+    }
+
+    if (dom.colonizePlanetBtn) {
+      dom.colonizePlanetBtn.addEventListener('click', () => {
+        const now = Date.now();
+        flushPendingTick(now);
+        const newPlanet = Engine.colonizePlanet(state, selectedPlanetId, now);
+        if (!newPlanet) return;
+        selectedPlanetId = newPlanet.id;
+        lastPlanetSelectorSig = '';
+        lastLogisticsSig = '';
+        lastFleetSig = '';
+        lastSurveySig = '';
+        renderPlanetHeader();
+        updateUI();
+        renderTechPanel();
+        saveState();
+        requestAnimationFrame(() => planetMarquee.sync());
+        showToast(`Colonized ${newPlanet.name}!`);
+      });
+    }
 
     dom.cancelResetBtn.addEventListener('click', () => {
       dom.resetDialog.close('cancel');
@@ -1639,6 +1905,7 @@
       }
     }
 
+    selectedPlanetId = state.activePlanetId;
     bindTabs();
     bindEvents();
     renderBuildCommit();

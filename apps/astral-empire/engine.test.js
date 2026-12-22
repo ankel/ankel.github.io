@@ -49,6 +49,12 @@ const {
   createNewGame,
   getActivePlanet,
   setActivePlanet,
+  getSystemPlanets,
+  getUncolonizedPlanets,
+  getOrbitalFleetList,
+  canColonizePlanet,
+  colonizePlanet,
+  COLONY_STARTER_FERRITE,
   unlockSolarStation,
   parseCheckpointId,
   getRequiredSolarLevel,
@@ -1048,5 +1054,87 @@ describe('AstralEngine — 1s UI Tick vs 5s Economy Cadence', () => {
     assert.equal(home.activeBuilds.solar.progress, 5);
     assert.equal(state.tickCount, 1);
     assert.ok(Math.abs(home.resources.ferrite - (ferriteBefore + expectedGain)) < 1e-9);
+  });
+});
+
+describe('AstralEngine — Orbital Fleet & Planet Colonization', () => {
+  it('lists docked ships individually only after Solar Station unlocks', () => {
+    const state = createNewGame('AE-FLEET-01', 1000);
+    assert.deepEqual(getOrbitalFleetList(state), []);
+
+    unlockSolarStation(state);
+    const fleet1 = getOrbitalFleetList(state);
+    assert.equal(fleet1.length, 1);
+    assert.equal(fleet1[0].name, 'Colony Ship #1');
+    assert.equal(fleet1[0].status, 'Docked');
+
+    state.solarStation.ships.colony_ship = 3;
+    const fleet3 = getOrbitalFleetList(state);
+    assert.equal(fleet3.length, 3);
+    assert.deepEqual(fleet3.map((s) => s.name), ['Colony Ship #1', 'Colony Ship #2', 'Colony Ship #3']);
+    assert.equal(new Set(fleet3.map((s) => s.uid)).size, 3);
+  });
+
+  it('rejects colonization when locked, out of ships, unknown, or already colonized', () => {
+    const state = createNewGame('AE-COL-GUARD', 1000);
+    const systemPlanets = getSystemPlanets(state, 0);
+    const orbitB = systemPlanets[1];
+
+    assert.equal(canColonizePlanet(state, orbitB.id), false);
+    assert.equal(colonizePlanet(state, orbitB.id, 2000), null);
+
+    unlockSolarStation(state);
+    assert.equal(canColonizePlanet(state, systemPlanets[0].id), false);
+    assert.equal(canColonizePlanet(state, 'sys-9-z'), false);
+    assert.equal(canColonizePlanet(state, orbitB.id), true);
+
+    state.solarStation.ships.colony_ship = 0;
+    assert.equal(canColonizePlanet(state, orbitB.id), false);
+    assert.equal(colonizePlanet(state, orbitB.id, 2000), null);
+  });
+
+  it('colonizes any chosen uncolonized orbit, preserves Homeworld ordering, and round-trips v2 save', () => {
+    const start = 5000;
+    const state = createCheckpointGame(2, 'AE-COL-PICK', start);
+    const systemPlanets = getSystemPlanets(state, 0);
+    const home = state.planets[0];
+    const orbitD = systemPlanets[3];
+    const orbitB = systemPlanets[1];
+
+    const initialUncolonized = getUncolonizedPlanets(state, 0).length;
+    assert.equal(initialUncolonized, systemPlanets.length - 1);
+
+    // Colonize Orbit d first using the free docked Colony Ship
+    const colonyD = colonizePlanet(state, orbitD.id, start + 1000);
+    assert.ok(colonyD);
+    assert.equal(colonyD.id, orbitD.id);
+    assert.equal(colonyD.resources.ferrite, COLONY_STARTER_FERRITE);
+    assert.equal(state.solarStation.ships.colony_ship, 0);
+    assert.equal(state.activePlanetId, orbitD.id);
+    assert.equal(state.planets[0].id, home.id);
+    assert.equal(getUncolonizedPlanets(state, 0).length, initialUncolonized - 1);
+
+    // Colonize Orbit b with a second ship and verify orbit sorting keeps [a, b, d]
+    state.solarStation.ships.colony_ship = 1;
+    const colonyB = colonizePlanet(state, orbitB.id, start + 2000);
+    assert.ok(colonyB);
+    assert.deepEqual(state.planets.map((p) => p.orbit), ['a', 'b', 'd']);
+    assert.equal(state.planets[0].id, home.id);
+    assert.equal(state.solarStation.ships.colony_ship, 0);
+
+    // Verify independent multi-planet economy tick (new colonies earn Lander +1.0 Fer/5s trickle)
+    const ferDBefore = colonyD.resources.ferrite;
+    const ferBBefore = colonyB.resources.ferrite;
+    tick(state, 5, start + 7000);
+    assert.equal(colonyD.resources.ferrite, ferDBefore + BASE_FERRITE_TRICKLE);
+    assert.equal(colonyB.resources.ferrite, ferBBefore + BASE_FERRITE_TRICKLE);
+
+    // Verify strict v2 save round-trip
+    const parsed = JSON.parse(JSON.stringify(state));
+    const validated = validateLoadedState(parsed, start + 8000);
+    assert.ok(validated);
+    assert.deepEqual(validated.planets.map((p) => p.id), [home.id, orbitB.id, orbitD.id]);
+    assert.equal(validated.activePlanetId, orbitB.id);
+    assert.equal(validated.solarStation.ships.colony_ship, 0);
   });
 });

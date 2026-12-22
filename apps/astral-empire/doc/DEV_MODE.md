@@ -71,8 +71,8 @@ State initialized on load:
 
 - **Quick Milestone 1 completion check:** `?checkpoint=1&tick_rate=100`
   - Click **Upgrade to Lv. 1** on **Space Elevator**, wait ~1.2s for completion and the victory modal, click **OK** to jump straight to **Solar**, then remove query params to verify persistence.
-- **Test Solar Station & orbital uplift immediately:** `?checkpoint=2&tick_rate=60`
-  - Inspect `Lifting` status on **Logistics**, toggle **Elevator: ON / OFF**, and upgrade **Solar Satellites** / **Orbital Storage** from orbital vaults.
+- **Test Solar Station, uplift, Orbital Fleet & colonization immediately:** `?checkpoint=2&tick_rate=60`
+  - Inspect `Lifting` status on **Logistics**, toggle **Elevator: ON / OFF**, upgrade **Solar Satellites** / **Orbital Storage** from orbital vaults, view `Colony Ship #1` in **Orbital Fleet**, and pick any uncolonized world from the **Planet** dropdown to colonize.
 - **Play from pre-elevator at normal speed:** `?checkpoint=1`
 - **Preview locked UI / art / tech layout:** `?unlock_all`
 - **Fast-forward a full new-game playthrough:** `?tick_rate=60`

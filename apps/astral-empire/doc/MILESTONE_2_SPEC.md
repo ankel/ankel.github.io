@@ -1,7 +1,6 @@
 # Milestone 2 Specification — Solar Station & Orbital Logistics
 
-> **Status:** Approved Design Spec (Ready for Implementation)  
-> **Scope:** Design specification only — no Milestone 2 code implemented yet. For current Milestone 1 mechanics, see [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md).
+> **Status:** In Progress — Chunks 1 & 2 plus Orbital Fleet & Colonization implemented; Drop Pods and Shipyard next. For current Milestone 1 mechanics, see [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md).
 
 ---
 
@@ -15,12 +14,12 @@
 ### Quantum-Entangled Tech & Progression Chain
 All researched technologies unlock **simultaneously empire-wide** (`state.tech` shared across every planet and orbital station — *"quantum entanglement"*).
 
-1. **Space Elevator Online (`milestoneWon === true`):** Completing Homeworld `Orbit a`'s `Space Elevator Lv 1` at `100%` grid efficiency unlocks the **`Solar`** tab, grants a free **Solar Station** in high orbit (baseline Station Power, `Lv 0` per-resource Orbital Storage cap, and starter orbital stockpile), and docks **1 free Colony Ship**. Clicking **OK** on `#victoryDialog` switches directly to the **`Solar`** tab (rather than opening `#resetDialog`; header **Restart Game** remains available).
+1. **Space Elevator Online (`milestoneWon === true`):** Completing Homeworld `Orbit a`'s `Space Elevator Lv 1` at `100%` grid efficiency unlocks the **`Solar`** tab, grants a free **Solar Station** in high orbit (baseline Station Power, `Lv 0` per-resource Orbital Storage cap, and starter orbital stockpile), and docks **1 free Colony Ship** in **`Orbital Fleet`**. Clicking **OK** on `#victoryDialog` switches directly to the **`Solar`** tab (rather than opening `#resetDialog`; header **Restart Game** remains available).
 2. **Default Station Buildings:** **`Solar Satellites`** (`solar_satellites`) and **`Orbital Storage`** (`orbital_storage`) are unlocked immediately on the Solar Station.
-3. **1st New Colony (`Orbit b`, free):** Player launches the free docked Colony Ship to colonize `Orbit b` while `Orbit a` refills toward cap. Colonizing `Orbit b` unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
-4. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (escalating orbital costs; primary sink for orbital `Vol`, plus starter orbital `Vol` sized to help cover the first Shipyard-built Colony Ship).
-5. **2nd New Colony (`Orbit c`, Shipyard Colony Ship):** Colonizing `Orbit c` unlocks the **`Orbital Drop Pods`** tech node (free cost, research timer).
-6. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets. Continue expanding to `Orbits d–f/g`.
+3. **2nd Planet Colonized (any orbit `b–f/g`, free docked Colony Ship):** Player picks any uncolonized world from the **Planet** tab dropdown (previewing its Power, `Fer`, `Sil`, and `Vol` yields and Lv 1 rates) and clicks **Colonize**. Colonizing the 2nd planet unlocks the **`Orbital Drop Pods`** tech node (free cost, research timer).
+4. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets.
+5. **2nd Space Elevator Built (on a 2nd colonized planet):** Bringing a 2nd `Space Elevator Lv 1` online unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
+6. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (escalating orbital costs; primary sink for orbital `Vol`, plus starter orbital `Vol` sized to help cover the first Shipyard-built Colony Ship) for expanding to the remaining orbits in the system.
 
 ---
 
@@ -30,7 +29,8 @@ All researched technologies unlock **simultaneously empire-wide** (`state.tech` 
 `[ Technology Tree ]   [ Planet ]   [ Solar ]`
 
 - **`Solar`** stays `hidden` until `milestoneWon === true` (or `?unlock_all` is active).
-- **Multi-Planet Scaling inside `#panel-planet`:** Keep a single top-level **Planet** tab and show an inner planet selector pill bar (`[ <Prefix>-a ] [ <Prefix>-b ] ...`) once `2+` planets are colonized, keeping the top tab bar compact and leaving room for a future `Galaxy` tab.
+- **Multi-Planet Scaling inside `#panel-planet`:** Keep a single top-level **Planet** tab and show a **Planet dropdown** (`<select>`) listing all worlds in the current solar system (both colonized and uncolonized) once the Solar Station is unlocked or `2+` planets are colonized. Selecting an uncolonized world displays its orbital survey yields (Power, `Fer`, `Sil`, `Vol` + Lv 1 rates) and a **Colonize** button using a docked Colony Ship. Cost chips across building/station/tech cards use the 3-character short names (`Fer`, `Sil`, `Vol`).
+- *(The inline `#victoryBanner` panel on `#panel-planet` is removed; `#victoryDialog` remains the Milestone 1 completion prompt.)*
 
 ### Inside `#panel-solar`
 Reuses Milestone 1's dark-glass UI components (`command-card`, sticky `.storage-line`, `.buildings-list` row cards, accessible sub-tabs):
@@ -39,7 +39,7 @@ Reuses Milestone 1's dark-glass UI components (`command-card`, sticky `.storage-
 - **Sticky Orbital Bar (`.storage-line`):**
   - Left (pinned, stacked above resources on `<= 720px`): **Station Power** (`Demand / Capacity MW` + efficiency badge).
   - Right (overflowing marquee ticker): **Orbital Storage** per-resource `stock / cap` + net orbital flow rate (`+/5s`). Pin binding/short resources prominently when inspecting build costs.
-- **3 Segmented Sub-Pills (`Station` | `Logistics` | `Shipyard`):**
+- **4 Segmented Sub-Pills (`Station` | `Logistics` | `Shipyard` | `Orbital Fleet`):**
 
 ```text
 [ Technology Tree ]   [ Planet ]   [ Solar ]
@@ -48,7 +48,7 @@ Kestrel High Orbit • Solar Station
 ┌─ STICKY ORBITAL BAR ─────────────────────────────────────────────┐
 │ Pow Demand/Cap MW [100%] │ Fer stock/cap  Sil stock/cap  Vol …   │
 └──────────────────────────────────────────────────────────────────┘
-[ Station ]   [ Logistics ]   [ Shipyard 🔒 ]
+[ Station ]   [ Logistics ]   [ Shipyard 🔒 ]   [ Orbital Fleet ]
 ```
 
 #### Sub-Tab 1: `Station` *(default)*
@@ -58,8 +58,8 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | Exact MW/Lv & cost curve TBD |
 | `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + 2L³)` per resource |
-| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (`Orbit b` colonized) | Unlocks orbital slipways & ship assembly | Constant MW (TBD) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab |
-| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (`Orbit c` colonized) | Drops up to `D(L) = 595 × (1 + 2L³)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
+| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | Constant MW (TBD) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab |
+| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + 2L³)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
 
 #### Sub-Tab 2: `Logistics`
 - **Drop Cycle Header:**
@@ -69,11 +69,14 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
   - **Orbital Drop Pods Receive Filter (`Orbit → Planet`):** Per-resource opt-in toggles (`[✓ Fer] [✓ Sil] [✓ Vol]` + unlocked Tier-2/3 resources), free surface headroom (`cap - current`), and live projected next-`30s` drop preview (`+X Fer, +Y Sil...`).
 
 #### Sub-Tab 3: `Shipyard` *(disabled pill until `shipyard >= 1`)*
-- Disabled pill while `shipyard === 0` showing unlock hint (`Orbit b` → `Orbital Shipyard` tech → `Shipyard Lv 1`).
+- Disabled pill while `shipyard === 0` showing unlock hint (`2nd Space Elevator` → `Orbital Shipyard` tech → `Shipyard Lv 1`).
 - Once unlocked:
   1. **Active Slipway Queue** bar at top (current ship build + progress timer).
-  2. **Docked Fleet** chips (starts with `Colony Ships: 1` upon Station unlock; includes colonize trigger for next orbit `b–f/g` while a Colony Ship is docked).
-  3. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Stats + Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
+  2. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Stats + Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
+
+#### Sub-Tab 4: `Orbital Fleet`
+- Always available once the Solar Station is unlocked.
+- Lists docked ships **ship-by-ship** (e.g. `Colony Ship #1` granted on Homeworld Space Elevator completion), each showing role, status badge (`Docked`), description, and quick action (**`Choose Planet…`** jumping to the **Planet** tab dropdown with an uncolonized planet selected).
 
 ---
 
