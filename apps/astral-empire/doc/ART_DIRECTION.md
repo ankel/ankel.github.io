@@ -19,6 +19,12 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | **5** | Volatile Harvester | `assets/art/volatile_harvester.jpg` | **Deep Starry Night** (cyan vapor vents, frosted crater) |
 | **6** | Space Elevator | `assets/art/space_elevator.jpg` | **Bright Daytime** (zoomed-out aerial coastal forest, ocean bay, and grounded colony base with clouds along the coastline/horizon, ascending into a deep blue upper sky with faint stars, `1024×1024`) |
 
+## Solar Station Artwork
+| Row | Building | File | Lighting |
+| :--- | :--- | :--- | :--- |
+| **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (blazing sunlit high orbit, golden solar wing glare above rocky horizon) |
+| **2** | Orbital Storage | `assets/art/orbital_storage.jpg` | **Deep Eclipse Night** (planet shadow orbit, warm amber docking bays and cool cyan beacon trusses) |
+
 ## Victory Illustration
 - **Milestone 1 Complete**: `assets/art/victory_homeworld.jpg` (`4:3`, `1024×768`) — observation deck overlooking an orbital ring and the unified homeworld, paired with the Tsiolkovsky epilogue.
 
