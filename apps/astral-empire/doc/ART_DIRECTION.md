@@ -26,7 +26,7 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (deep sunlit space with no planet horizon, 3 massive PV wings beaming a focused power laser) |
 | **2** | Orbital Storage | `assets/art/orbital_storage.jpg` | **Deep Eclipse Night** (planet shadow orbit, warm amber docking bays and cool cyan beacon trusses) |
 | **3** | Orbital Drop Pods | `assets/art/orbital_drop_pods.jpg` | **Bright Orbital Daylight** (planetless deep starry space, crane-free sunlit rotary launch gantry with empty docking bays and an autonomous wheelless ochre zero-G skid-steer utility loader pushing a heat-shielded conical drop pod into a dock) |
-| **4** | Shipyard | `assets/art/shipyard.jpg` | **Deep Eclipse Night** (planetless deep starry space, floodlit open-frame zero-G orbital drydock slipway with autonomous robotic welding arms and unmanned construction drone tugs assembling a Colony Ship hull — no cranes or manned cockpits) |
+| **4** | Shipyard | `assets/art/shipyard.jpg` | **Deep Eclipse Night** (planetless deep starry space, gritty photorealistic interior view down a wide straight vertical-walled orbital shipyard slipway open at both top and bottom, framed by weathered vertical yellow rectangular structural box trusses and warm-lit side deck windows, with restrained cyan/light-blue work lights, 6 long varied hydraulic robotic arms placing armor plating onto a bare skeletal hull frame slice-by-slice toward the far exit, and unmanned ochre zero-G RCS utility drones — no cranes or manned cockpits) |
 
 ## Orbital Fleet Artwork
 | Ship | File | Lighting |
