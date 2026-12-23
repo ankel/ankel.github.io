@@ -82,20 +82,22 @@
 
   function getUnifiedStorageCap(level) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
-    return BASE_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
+    return BASE_STORAGE_CAP * (1 + L * L + 2 * L);
   }
 
   function getOrbitalStorageCap(level) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
-    return BASE_ORBITAL_STORAGE_CAP * (1 + 2 * Math.pow(L, 3));
+    return BASE_ORBITAL_STORAGE_CAP * (1 + L * L + 2 * L);
   }
 
   // Default Curve B: f(n) = -1 + 4n - 3n^2 + n^3 (f(1)=1, f(2)=3, f(3)=11, f(4)=31, f(5)=69, f(6)=131)
   const DEFAULT_SCALING_COEFFS = Object.freeze([-1, 4, -3, 1]);
+  // Quadratic storage cost/time curve: f(n) = n^2 - n + 1 (f(1)=1, f(2)=3, f(3)=7, f(4)=13, f(5)=21, f(6)=31)
+  const STORAGE_SCALING_COEFFS = Object.freeze([1, -1, 1]);
 
   const BUILDING_SCALING_COEFFS = Object.freeze({
     solar: Object.freeze([...DEFAULT_SCALING_COEFFS]),
-    storage_depot: Object.freeze([...DEFAULT_SCALING_COEFFS]),
+    storage_depot: Object.freeze([...STORAGE_SCALING_COEFFS]),
     ferrite_miner: Object.freeze([...DEFAULT_SCALING_COEFFS]),
     silicate_extractor: Object.freeze([...DEFAULT_SCALING_COEFFS]),
     volatile_harvester: Object.freeze([...DEFAULT_SCALING_COEFFS]),
@@ -287,7 +289,7 @@
       baseOutput: 0,
       outputResource: null,
       powerDrawPerLevel: 0,
-      scalingCoeffs: DEFAULT_SCALING_COEFFS,
+      scalingCoeffs: STORAGE_SCALING_COEFFS,
       baseCost: { ferrite: 1200, silicates: 600 },
       baseDuration: 90,
       getCost(level) {
@@ -2169,6 +2171,7 @@
     BUILDING_ORDER,
     STATION_BUILDING_ORDER,
     DEFAULT_SCALING_COEFFS,
+    STORAGE_SCALING_COEFFS,
     BUILDING_SCALING_COEFFS,
     BUILDING_DEFS,
     STATION_BUILDING_DEFS,
