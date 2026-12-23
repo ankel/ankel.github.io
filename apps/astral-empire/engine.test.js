@@ -14,6 +14,9 @@ const {
   BASE_STATION_POWER_SUPPLY,
   DROP_CYCLE_SECONDS,
   DROP_DELIVERY_RATIO,
+  SHIP_DEFS,
+  SHIPYARD_HULL_POINTS_PER_TICK,
+  MAX_SHIP_QUEUE_LENGTH,
   STARTER_ORBITAL_STOCKPILE,
   ELEVATOR_UPKEEP_RATIO,
   ELEVATOR_LIFT_CAP_RATIO,
@@ -63,6 +66,10 @@ const {
   getOrbitalFleetList,
   canColonizePlanet,
   colonizePlanet,
+  getShipyardHullPointsPerTick,
+  canQueueShipBuild,
+  queueShipBuild,
+  cancelQueuedShip,
   setDropPodsEnabled,
   setPlanetDropReceiveFilter,
   setDropPriorityOrder,
@@ -981,6 +988,7 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
 
     for (const techId of TIER_1_TECH_IDS) assert.equal(state.tech[techId], true);
     assert.equal(state.tech.orbital_drop_pods, false);
+    assert.equal(state.tech.orbital_shipyard, false);
     for (const bId of BUILDING_ORDER) assert.equal(isBuildingUnlocked(state, bId, false), true);
     assert.equal(canUpgradeBuilding(state, 'space_elevator', false), true);
     assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), false);
@@ -994,6 +1002,7 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
     assert.equal(state.milestoneWon, true);
     assert.equal(state.solarStation.unlocked, true);
     assert.equal(state.tech.orbital_drop_pods, false);
+    assert.equal(state.tech.orbital_shipyard, false);
     assert.equal(home.buildings.space_elevator, 1);
     assert.equal(home.elevatorEnabled, true);
     assert.equal(home.resources.ferrite, cap);
@@ -1722,6 +1731,7 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.equal(state.milestoneWon, true);
     assert.equal(state.planets.length, 2);
     assert.equal(state.tech.orbital_drop_pods, true);
+    assert.equal(state.tech.orbital_shipyard, false);
     assert.equal(state.solarStation.buildings.solar_satellites, 1);
     assert.equal(state.solarStation.buildings.orbital_drop_pods, 1);
     assert.equal(state.solarStation.dropPodsEnabled, true);
@@ -1760,6 +1770,293 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     const res = tick(fresh, DROP_CYCLE_SECONDS, start + DROP_CYCLE_SECONDS * 1000);
     assert.equal(res.dropCycles, 1);
     assert.ok(orbitB.resources.ferrite > ferBefore);
+  });
+});
+
+describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
+  function approxEqual(actual, expected, eps = 1e-6) {
+    assert.ok(Math.abs(actual - expected) <= eps, `Expected ${actual} ≈ ${expected} (±${eps})`);
+  }
+
+  it('requires 2 Space Elevators AND orbital_drop_pods tech to unlock Orbital Shipyard and Shipyard building', () => {
+    const start = 1000;
+    const state = createCheckpointGame(3, 'AE-SY-UNLOCK', start);
+    assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), false);
+    assert.equal(canResearchTech(state, 'orbital_shipyard', false), false);
+    assert.equal(isStationBuildingUnlocked(state, 'shipyard', false), false);
+    assert.equal(isStationBuildingUnlocked(state, 'shipyard', true), true);
+    assert.equal(canUpgradeStationBuilding(state, 'shipyard', false), false);
+
+    // Build 2nd Space Elevator on Orbit b while orbital_drop_pods is NOT researched
+    state.planets[1].buildings.space_elevator = 1;
+    state.tech.orbital_drop_pods = false;
+    assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), false);
+    assert.equal(canResearchTech(state, 'orbital_shipyard', false), false);
+
+    // With both prerequisites met, research unlocks Shipyard
+    state.tech.orbital_drop_pods = true;
+    assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), true);
+    assert.equal(canResearchTech(state, 'orbital_shipyard', false), true);
+    assert.equal(startTechResearch(state, 'orbital_shipyard', start + 500), true);
+    const res = tick(state, TECH_DEFS.orbital_shipyard.duration, start + 500 + TECH_DEFS.orbital_shipyard.duration * 1000);
+    assert.ok(res.completedTechs.some((t) => t.id === 'orbital_shipyard'));
+    assert.equal(state.tech.orbital_shipyard, true);
+    assert.equal(isStationBuildingUnlocked(state, 'shipyard', false), true);
+    assert.equal(canUpgradeStationBuilding(state, 'shipyard', false), true);
+  });
+
+  it('draws constant 20 MW/Lv even when idle and predicts brownout accurately', () => {
+    const start = 1000;
+    const state = createCheckpointGame(3, 'AE-SY-PWR', start);
+    state.tech.orbital_shipyard = true;
+
+    // Checkpoint 3 has 35 MW supply (10 base + 25 sat) and 15 MW Drop Pods Lv 1 active
+    assert.equal(wouldStationUpgradeExceedPower(state, 'shipyard'), false);
+    state.solarStation.buildings.shipyard = 1;
+    const idlePower = getStationPowerState(state);
+    assert.equal(idlePower.powerSupply, 35);
+    assert.equal(idlePower.powerDemand, 35);
+    assert.equal(idlePower.isBrownout, false);
+    assert.equal(idlePower.gridEfficiency, 1);
+    assert.equal(getOrbitalDerivedRates(state).shipyardStatus, 'idle');
+
+    // Shipyard Lv 2 would push demand to 55 MW > 35 MW
+    assert.equal(wouldStationUpgradeExceedPower(state, 'shipyard'), true);
+
+    // Pausing Drop Pods sheds 15 MW leaving 20 MW Shipyard constant draw
+    setDropPodsEnabled(state, false);
+    const pausedDropPower = getStationPowerState(state);
+    assert.equal(pausedDropPower.powerDemand, 20);
+    assert.equal(pausedDropPower.isBrownout, false);
+  });
+
+  it('handles immediate start, deferred-payment FIFO queue, cancel without mutation, and queue cap', () => {
+    const start = 1000;
+    const state = createCheckpointGame(4, 'AE-SY-QUEUE', start);
+    const cost = SHIP_DEFS.colony_ship.cost;
+
+    // First order starts immediately and deducts flat cost once
+    const r1 = queueShipBuild(state, 'colony_ship', start);
+    assert.deepEqual(r1, { ok: true, status: 'started', shipId: 'colony_ship', queueLength: 0 });
+    assert.deepEqual(state.solarStation.resources, {
+      ferrite: 6000 - cost.ferrite,
+      silicates: 4000 - cost.silicates,
+      volatiles: 4800 - cost.volatiles
+    });
+    assert.deepEqual(state.solarStation.activeShipBuild, {
+      shipId: 'colony_ship',
+      hullPoints: 0,
+      totalHullPoints: SHIP_DEFS.colony_ship.hullPoints
+    });
+
+    // Second order while busy queues WITHOUT deducting cost
+    const afterStartRes = { ...state.solarStation.resources };
+    const r2 = queueShipBuild(state, 'colony_ship', start + 100);
+    assert.deepEqual(r2, { ok: true, status: 'queued', shipId: 'colony_ship', queueLength: 1 });
+    assert.deepEqual(state.solarStation.resources, afterStartRes);
+
+    // Cancelling removes unstarted order with zero mutation and rejects invalid indices
+    assert.equal(cancelQueuedShip(state, -1), false);
+    assert.equal(cancelQueuedShip(state, 5), false);
+    assert.equal(cancelQueuedShip(state, 0), true);
+    assert.equal(state.solarStation.shipQueue.length, 0);
+    assert.deepEqual(state.solarStation.resources, afterStartRes);
+
+    // Idle + insufficient Orbital Storage defers cost and shows waiting_resources
+    state.solarStation.activeShipBuild = null;
+    state.solarStation.resources = { ferrite: 500, silicates: 500, volatiles: 500 };
+    const check = canQueueShipBuild(state, 'colony_ship');
+    assert.equal(check.ok, true);
+    assert.equal(check.willStartImmediately, false);
+    assert.equal(check.reason, 'waiting_resources');
+    const rWait = queueShipBuild(state, 'colony_ship', start + 200);
+    assert.equal(rWait.ok, true);
+    assert.equal(rWait.status, 'waiting_resources');
+    assert.deepEqual(state.solarStation.resources, { ferrite: 500, silicates: 500, volatiles: 500 });
+    assert.equal(getOrbitalDerivedRates(state).shipyardStatus, 'waiting_resources');
+
+    // Enforce MAX_SHIP_QUEUE_LENGTH cap
+    while (state.solarStation.shipQueue.length < MAX_SHIP_QUEUE_LENGTH) {
+      const qr = queueShipBuild(state, 'colony_ship', start + 300);
+      assert.equal(qr.ok, true);
+    }
+    const overflow = queueShipBuild(state, 'colony_ship', start + 400);
+    assert.deepEqual(overflow, { ok: false, reason: 'queue_full' });
+    assert.equal(canQueueShipBuild(state, 'colony_ship').reason, 'queue_full');
+  });
+
+  it('retries deferred queue head after Phase 3 Space Elevator uplift on the same 5s tick', () => {
+    const start = 1000;
+    const state = createCheckpointGame(4, 'AE-SY-RETRY', start);
+    setDropPodsEnabled(state, false);
+    const cost = SHIP_DEFS.colony_ship.cost;
+
+    // Leave volatiles short by 10 so first 5s tick (two Lv1 elevators lift 2.25 each = 4.5 Vol) stays queued
+    state.solarStation.resources = {
+      ferrite: cost.ferrite,
+      silicates: cost.silicates,
+      volatiles: cost.volatiles - 10
+    };
+    const q = queueShipBuild(state, 'colony_ship', start);
+    assert.equal(q.status, 'waiting_resources');
+
+    const t1 = tick(state, 5, start + 5000);
+    assert.equal(t1.completedShips.length, 0);
+    assert.equal(state.solarStation.activeShipBuild, null);
+    assert.equal(state.solarStation.shipQueue.length, 1);
+    assert.ok(state.solarStation.resources.volatiles > cost.volatiles - 10 && state.solarStation.resources.volatiles < cost.volatiles);
+
+    // Put volatiles short by 2 so Phase 3 uplift (+4.5 Vol) pushes it over the threshold for Phase 5 on the same tick
+    state.solarStation.resources.volatiles = cost.volatiles - 2;
+    const t2 = tick(state, 5, start + 10000);
+    assert.ok(t2.lifted.volatiles >= 4);
+    assert.equal(state.solarStation.shipQueue.length, 0);
+    assert.ok(state.solarStation.activeShipBuild);
+    approxEqual(state.solarStation.activeShipBuild.hullPoints, SHIPYARD_HULL_POINTS_PER_TICK, 1e-6);
+    approxEqual(state.solarStation.resources.volatiles, t2.lifted.volatiles - 2, 1e-6);
+  });
+
+  it('completes ships discretely, discards leftover HP, and throttles proportionally under Station brownout', () => {
+    const start = 1000;
+    const state = createCheckpointGame(4, 'AE-SY-DISCRETE', start);
+    setDropPodsEnabled(state, false);
+    for (const p of state.planets) setSpaceElevatorEnabled(state, false, p.id);
+    const cost = SHIP_DEFS.colony_ship.cost;
+
+    // Queue 2 Colony Ships at Shipyard Lv 1 (10 HP/5s -> 120 ticks = 600s each)
+    assert.equal(queueShipBuild(state, 'colony_ship', start).status, 'started');
+    assert.equal(queueShipBuild(state, 'colony_ship', start).status, 'queued');
+
+    const rFinish1 = tick(state, 600, start + 600_000);
+    assert.equal(rFinish1.completedShips.length, 1);
+    assert.equal(state.solarStation.ships.colony_ship, 1);
+    assert.equal(state.solarStation.activeShipBuild, null);
+    assert.equal(state.solarStation.shipQueue.length, 1);
+    // Second ship cost must NOT have been deducted on completion tick
+    assert.deepEqual(state.solarStation.resources, {
+      ferrite: 6000 - cost.ferrite,
+      silicates: 4000 - cost.silicates,
+      volatiles: 4800 - cost.volatiles
+    });
+
+    // Next 5s tick starts ship #2, deducts its cost, and adds 10 HP
+    tick(state, 5, start + 605_000);
+    assert.equal(state.solarStation.shipQueue.length, 0);
+    assert.ok(state.solarStation.activeShipBuild);
+    approxEqual(state.solarStation.activeShipBuild.hullPoints, 10, 1e-6);
+    assert.deepEqual(state.solarStation.resources, {
+      ferrite: 6000 - cost.ferrite * 2,
+      silicates: 4000 - cost.silicates * 2,
+      volatiles: 4800 - cost.volatiles * 2
+    });
+
+    // Overshoot leftover HP discard check: Shipyard Lv 7 -> 70 HP/5s; 18 ticks = 1260 HP (60 HP leftover discarded)
+    const overshoot = createCheckpointGame(4, 'AE-SY-OVER', start);
+    setDropPodsEnabled(overshoot, false);
+    for (const p of overshoot.planets) setSpaceElevatorEnabled(overshoot, false, p.id);
+    overshoot.solarStation.buildings.solar_satellites = 10; // keep 100% power
+    overshoot.solarStation.buildings.shipyard = 7; // 140 MW draw vs 260 MW supply
+    assert.equal(queueShipBuild(overshoot, 'colony_ship', start).status, 'started');
+    assert.equal(queueShipBuild(overshoot, 'colony_ship', start).status, 'queued');
+    const rOver = tick(overshoot, 18 * 5, start + 90_000);
+    assert.equal(rOver.completedShips.length, 1);
+    assert.equal(overshoot.solarStation.activeShipBuild, null);
+    assert.equal(overshoot.solarStation.shipQueue.length, 1);
+    tick(overshoot, 5, start + 95_000);
+    approxEqual(overshoot.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
+
+    // Proportional brownout throttling: supply 35 MW, demand 15 + 40 = 55 MW -> eff = 35/55
+    const brown = createCheckpointGame(4, 'AE-SY-BROWN', start);
+    brown.solarStation.buildings.shipyard = 2; // 40 MW + 15 MW drop pods = 55 MW > 35 MW
+    const eff = 35 / 55;
+    approxEqual(getStationPowerState(brown).gridEfficiency, eff, 1e-9);
+    approxEqual(getShipyardHullPointsPerTick(brown), 20 * eff, 1e-9);
+    queueShipBuild(brown, 'colony_ship', start);
+    tick(brown, 5, start + 5000);
+    approxEqual(brown.solarStation.activeShipBuild.hullPoints, 20 * eff, 1e-6);
+  });
+
+  it('maintains step-size invariance across a multi-ship queue', () => {
+    const start = 1000;
+    const bulk = createCheckpointGame(4, 'AE-SY-INV', start);
+    const stepped = createCheckpointGame(4, 'AE-SY-INV', start);
+
+    for (const s of [bulk, stepped]) {
+      queueShipBuild(s, 'colony_ship', start);
+      queueShipBuild(s, 'colony_ship', start);
+    }
+
+    const bulkRes = tick(bulk, 1500, start + 1_500_000);
+    let steppedCompleted = 0;
+    for (let i = 1; i <= 1500; i++) {
+      const r = tick(stepped, 1, start + i * 1000);
+      steppedCompleted += r.completedShips.length;
+    }
+
+    assert.equal(bulkRes.completedShips.length, 2);
+    assert.equal(steppedCompleted, 2);
+    assert.equal(bulk.solarStation.ships.colony_ship, stepped.solarStation.ships.colony_ship);
+    assert.deepEqual(bulk.solarStation.activeShipBuild, stepped.solarStation.activeShipBuild);
+    assert.deepEqual(bulk.solarStation.shipQueue, stepped.solarStation.shipQueue);
+    for (const key of RESOURCE_KEYS) {
+      approxEqual(bulk.solarStation.resources[key], stepped.solarStation.resources[key], 1e-6);
+    }
+  });
+
+  it('validates Checkpoint 4 invariants, Save v2 round-trip/sanitization/backfill, and offline ship completion', () => {
+    const start = 5000;
+    assert.equal(parseCheckpointId('4'), 4);
+    const state = createCheckpointGame(4, 'AE-CHK-4', start);
+
+    assert.equal(state.planets.length, 2);
+    assert.equal(state.planets[0].buildings.space_elevator, 1);
+    assert.equal(state.planets[1].buildings.space_elevator, 1);
+    assert.equal(state.tech.orbital_drop_pods, true);
+    assert.equal(state.tech.orbital_shipyard, true);
+    assert.equal(state.solarStation.buildings.shipyard, 1);
+    assert.deepEqual(state.solarStation.resources, { ferrite: 6000, silicates: 4000, volatiles: 4800 });
+    assert.equal(state.solarStation.activeShipBuild, null);
+    assert.deepEqual(state.solarStation.shipQueue, []);
+    const pwr = getStationPowerState(state);
+    assert.equal(pwr.powerSupply, 35);
+    assert.equal(pwr.powerDemand, 35);
+    assert.equal(pwr.isBrownout, false);
+
+    // Round-trip active build + queue, and sanitize unknown IDs / oversized queue
+    queueShipBuild(state, 'colony_ship', start);
+    queueShipBuild(state, 'colony_ship', start);
+    tick(state, 50, start + 50_000);
+    const serialized = JSON.parse(serializeState(state));
+    const restored = validateLoadedState(serialized, start + 51_000);
+    assert.ok(restored);
+    assert.deepEqual(restored.solarStation.activeShipBuild, state.solarStation.activeShipBuild);
+    assert.deepEqual(restored.solarStation.shipQueue, ['colony_ship']);
+
+    const hostile = JSON.parse(JSON.stringify(serialized));
+    hostile.solarStation.shipQueue = ['ghost_ship', ...Array(60).fill('colony_ship')];
+    const sanitized = validateLoadedState(hostile, start + 52_000);
+    assert.ok(sanitized);
+    assert.equal(sanitized.solarStation.shipQueue.length, MAX_SHIP_QUEUE_LENGTH);
+    assert.ok(sanitized.solarStation.shipQueue.every((id) => id === 'colony_ship'));
+
+    // Backfill older v2 save missing activeShipBuild, shipQueue, and tech.orbital_shipyard
+    const legacyV2 = JSON.parse(JSON.stringify(serialized));
+    delete legacyV2.solarStation.activeShipBuild;
+    delete legacyV2.solarStation.shipQueue;
+    delete legacyV2.tech.orbital_shipyard;
+    const backfilled = validateLoadedState(legacyV2, start + 53_000);
+    assert.ok(backfilled);
+    assert.equal(backfilled.solarStation.activeShipBuild, null);
+    assert.deepEqual(backfilled.solarStation.shipQueue, []);
+    assert.equal(backfilled.tech.orbital_shipyard, false);
+
+    // Offline catch-up reports completedShips
+    const offState = createCheckpointGame(4, 'AE-SY-OFF', start);
+    queueShipBuild(offState, 'colony_ship', start);
+    queueShipBuild(offState, 'colony_ship', start);
+    const report = simulateOfflineProgress(offState, start + 1500_000);
+    assert.equal(report.completedShips.length, 2);
+    assert.equal(offState.solarStation.ships.colony_ship, 2);
   });
 });
 

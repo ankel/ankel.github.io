@@ -21,6 +21,8 @@
   const DROP_DELIVERY_RATIO = 0.95;
   const DROP_BUDGET_RATIO = 0.05;
   const DROP_PODS_BASE_BUDGET = BASE_ORBITAL_STORAGE_CAP * DROP_BUDGET_RATIO; // 595
+  const SHIPYARD_HULL_POINTS_PER_TICK = 10;
+  const MAX_SHIP_QUEUE_LENGTH = 50;
   const STARTER_ORBITAL_STOCKPILE = Object.freeze({ ferrite: 2400, silicates: 1400, volatiles: 1200 });
   const SHIP_ORDER = ['colony_ship'];
   const SHIP_DEFS = {
@@ -28,7 +30,10 @@
       id: 'colony_ship',
       name: 'Colony Ship',
       role: 'Colonization',
-      shortDesc: 'Single-use colonization vessel carrying a Colony Lander and 340 Fer to establish a new planetary outpost.'
+      shortDesc: 'Single-use colonization vessel carrying a Colony Lander and 340 Fer to establish a new planetary outpost.',
+      hullPoints: 1200,
+      cost: Object.freeze({ ferrite: 2000, silicates: 1200, volatiles: 2400 }),
+      powerDraw: 0
     }
   };
   const ELEVATOR_UPKEEP_RATIO = 0.10;
@@ -49,7 +54,7 @@
   const OVERDRIVE_BASE_DECAY_RATE = 0.01;
   const OVERDRIVE_DECAY_STEP = 0.02;
   const TIER_1_TECH_IDS = Object.freeze(['silicates_and_storage', 'volatiles', 'space_elevator']);
-  const STATION_BUILDING_ORDER = ['solar_satellites', 'orbital_storage', 'orbital_drop_pods'];
+  const STATION_BUILDING_ORDER = ['solar_satellites', 'orbital_storage', 'orbital_drop_pods', 'shipyard'];
   const ALL_STATION_BUILDING_IDS = ['solar_satellites', 'orbital_storage', 'orbital_drop_pods', 'shipyard'];
 
   const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -328,10 +333,29 @@
       getDuration(level) {
         return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
       }
+    },
+    shipyard: {
+      id: 'shipyard',
+      name: 'Shipyard',
+      shortDesc: 'Orbital slipway assembling ships from queued blueprints using hull points (draws constant 20 MW/Lv).',
+      requiresTech: 'orbital_shipyard',
+      maxLevel: Infinity,
+      baseOutput: SHIPYARD_HULL_POINTS_PER_TICK,
+      outputResource: null,
+      powerDrawPerLevel: 20,
+      scalingCoeffs: DEFAULT_SCALING_COEFFS,
+      baseCost: { ferrite: 3000, silicates: 1800 },
+      baseDuration: 180,
+      getCost(level) {
+        return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
+      },
+      getDuration(level) {
+        return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
+      }
     }
   };
 
-  const TECH_ORDER = ['silicates_and_storage', 'volatiles', 'space_elevator', 'orbital_drop_pods'];
+  const TECH_ORDER = ['silicates_and_storage', 'volatiles', 'space_elevator', 'orbital_drop_pods', 'orbital_shipyard'];
 
   const TECH_DEFS = {
     silicates_and_storage: {
@@ -374,6 +398,16 @@
       requiresTech: 'space_elevator',
       cost: {},
       duration: 2520
+    },
+    orbital_shipyard: {
+      id: 'orbital_shipyard',
+      name: 'Orbital Shipyard',
+      shortDesc: 'Unlocks the Solar Station Shipyard slipway to assemble Colony Ships from Orbital Storage.',
+      unlocks: ['Shipyard'],
+      requiresBuilding: { id: 'space_elevator', level: 1, count: 2 },
+      requiresTech: 'orbital_drop_pods',
+      cost: {},
+      duration: 3150
     }
   };
 
@@ -392,6 +426,11 @@
       id: 3,
       label: 'Checkpoint 3',
       description: 'Drop Pods Ready: Homeworld + colonized Orbit b, Orbital Drop Pods researched, Solar Satellites Lv 1, Orbital Drop Pods Lv 1 active, and stocked Orbital Storage.'
+    }),
+    4: Object.freeze({
+      id: 4,
+      label: 'Checkpoint 4',
+      description: 'Shipyard Ready: Homeworld + colonized Orbit b both with Space Elevator Lv 1, Orbital Shipyard researched, Shipyard Lv 1 online (35/35 MW), and Orbital Storage stocked for 2 Colony Ships.'
     })
   });
 
@@ -699,7 +738,9 @@
       dropPriorityOrder: [],
       ships: {
         colony_ship: 0
-      }
+      },
+      activeShipBuild: null,
+      shipQueue: []
     };
   }
 
@@ -723,7 +764,8 @@
         silicates_and_storage: false,
         volatiles: false,
         space_elevator: false,
-        orbital_drop_pods: false
+        orbital_drop_pods: false,
+        orbital_shipyard: false
       },
       activeTechBuilds: {},
       overdriveTarget: null,
@@ -888,7 +930,100 @@
     if (!station.ships || typeof station.ships !== 'object') {
       station.ships = { colony_ship: 0 };
     }
+    if (!station.activeShipBuild || typeof station.activeShipBuild !== 'object' || !SHIP_DEFS[station.activeShipBuild.shipId]) {
+      station.activeShipBuild = null;
+    }
+    if (!Array.isArray(station.shipQueue)) {
+      station.shipQueue = [];
+    }
     return station;
+  }
+
+  function getShipyardHullPointsPerTick(state, powerState) {
+    const station = ensureSolarStation(state);
+    if (!station.unlocked) return 0;
+    const level = Math.max(0, Math.floor(finiteNonNeg(station.buildings.shipyard, 0)));
+    if (level < 1) return 0;
+    const pwr = powerState || getStationPowerState(state);
+    return SHIPYARD_HULL_POINTS_PER_TICK * level * pwr.gridEfficiency;
+  }
+
+  function canQueueShipBuild(state, shipId, unlockAll = false) {
+    const def = SHIP_DEFS[shipId];
+    if (!def || !state || typeof state !== 'object') {
+      return { ok: false, reason: 'unknown_ship', willStartImmediately: false, cost: {}, missing: {} };
+    }
+    const station = ensureSolarStation(state);
+    if (!station.unlocked && !unlockAll) {
+      return { ok: false, reason: 'station_locked', willStartImmediately: false, cost: { ...def.cost }, missing: {} };
+    }
+    const shipyardLevel = Math.max(0, Math.floor(finiteNonNeg(station.buildings.shipyard, 0)));
+    if (shipyardLevel < 1) {
+      return { ok: false, reason: 'shipyard_not_built', willStartImmediately: false, cost: { ...def.cost }, missing: {} };
+    }
+    const cost = { ...def.cost };
+    const missing = {};
+    let affordable = true;
+    for (const key of RESOURCE_KEYS) {
+      const req = finiteNonNeg(cost[key], 0);
+      const have = finiteNonNeg(station.resources[key], 0);
+      if (have + 1e-9 < req) {
+        affordable = false;
+        missing[key] = req - have;
+      }
+    }
+    const slipwayIdle = !station.activeShipBuild;
+    const queueEmpty = station.shipQueue.length === 0;
+    if (slipwayIdle && queueEmpty && affordable) {
+      return { ok: true, reason: null, willStartImmediately: true, affordable: true, cost, missing: {} };
+    }
+    if (station.shipQueue.length >= MAX_SHIP_QUEUE_LENGTH) {
+      return { ok: false, reason: 'queue_full', willStartImmediately: false, affordable, cost, missing };
+    }
+    return {
+      ok: true,
+      reason: slipwayIdle ? 'waiting_resources' : 'queued',
+      willStartImmediately: false,
+      affordable,
+      cost,
+      missing
+    };
+  }
+
+  function queueShipBuild(state, shipId, nowMs = Date.now(), unlockAll = false) {
+    const check = canQueueShipBuild(state, shipId, unlockAll);
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const def = SHIP_DEFS[shipId];
+    const station = ensureSolarStation(state);
+
+    if (check.willStartImmediately) {
+      spendResources(station.resources, def.cost);
+      station.activeShipBuild = {
+        shipId: def.id,
+        hullPoints: 0,
+        totalHullPoints: def.hullPoints
+      };
+      state.lastTickAt = nowMs;
+      return { ok: true, status: 'started', shipId: def.id, queueLength: station.shipQueue.length };
+    }
+
+    station.shipQueue.push(def.id);
+    state.lastTickAt = nowMs;
+    return {
+      ok: true,
+      status: station.activeShipBuild ? 'queued' : 'waiting_resources',
+      shipId: def.id,
+      queueLength: station.shipQueue.length
+    };
+  }
+
+  function cancelQueuedShip(state, queueIndex) {
+    if (!state || typeof state !== 'object') return false;
+    const station = ensureSolarStation(state);
+    const idx = Math.floor(Number(queueIndex));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= station.shipQueue.length) return false;
+    station.shipQueue.splice(idx, 1);
+    return true;
   }
 
   function syncDropPriorityOrder(state) {
@@ -1020,7 +1155,7 @@
     const homeworld = state.planets && state.planets[0];
     if (!homeworld) return false;
 
-    if (id === 1 || id === 2 || id === 3) {
+    if (id === 1 || id === 2 || id === 3 || id === 4) {
       state.planets = [homeworld];
       state.activePlanetId = homeworld.id;
       state.activeTechBuilds = {};
@@ -1046,6 +1181,7 @@
         state.tech[techId] = true;
       }
       state.tech.orbital_drop_pods = false;
+      state.tech.orbital_shipyard = false;
       state.techTabUnlocked = true;
 
       state.milestoneWon = false;
@@ -1068,7 +1204,7 @@
       state.stats.playTimeSeconds = 0;
       state.lastTickAt = nowMs;
 
-      if (id === 2 || id === 3) {
+      if (id === 2 || id === 3 || id === 4) {
         homeworld.buildings.space_elevator = 1;
         homeworld.elevatorEnabled = true;
         for (const key of RESOURCE_KEYS) {
@@ -1081,7 +1217,7 @@
         unlockSolarStation(state);
       }
 
-      if (id === 3) {
+      if (id === 3 || id === 4) {
         const systemPlanets = getSystemPlanets(state, 0);
         const orbitB = systemPlanets[1];
         if (orbitB) {
@@ -1098,6 +1234,33 @@
           silicates: Math.min(orbCap, 4000),
           volatiles: Math.min(orbCap, 3000)
         };
+      }
+
+      if (id === 4) {
+        const orbitB = state.planets[1];
+        if (orbitB) {
+          orbitB.buildings.ferrite_miner = 3;
+          orbitB.buildings.silicate_extractor = 3;
+          orbitB.buildings.volatile_harvester = 3;
+          orbitB.buildings.storage_depot = 3;
+          orbitB.buildings.space_elevator = 1;
+          orbitB.elevatorEnabled = true;
+          orbitB.buildings.solar = getRequiredSolarLevel(orbitB, targetDemand);
+          const bCaps = getStorageCaps(orbitB);
+          for (const key of RESOURCE_KEYS) {
+            orbitB.resources[key] = bCaps[key];
+          }
+        }
+        state.tech.orbital_shipyard = true;
+        state.solarStation.buildings.shipyard = 1;
+        const orbCap = getOrbitalStorageCap(state.solarStation.buildings.orbital_storage || 0);
+        state.solarStation.resources = {
+          ferrite: Math.min(orbCap, 6000),
+          silicates: Math.min(orbCap, 4000),
+          volatiles: Math.min(orbCap, 4800)
+        };
+        state.solarStation.activeShipBuild = null;
+        state.solarStation.shipQueue = [];
       }
 
       syncDropPriorityOrder(state);
@@ -1756,6 +1919,15 @@
       else dropStatus = 'charging';
     }
     const dropPlan = computeOrbitalDropPlan(state);
+    const shipyardLevel = station.buildings.shipyard || 0;
+    const shipyardPowerDraw = shipyardLevel * STATION_BUILDING_DEFS.shipyard.powerDrawPerLevel;
+    const shipyardHpPerTick = getShipyardHullPointsPerTick(state, power);
+    let shipyardStatus = 'not_built';
+    if (shipyardLevel >= 1) {
+      if (station.activeShipBuild) shipyardStatus = 'assembling';
+      else if (station.shipQueue.length > 0) shipyardStatus = 'waiting_resources';
+      else shipyardStatus = 'idle';
+    }
 
     return {
       cap: uplift.orbitalCap,
@@ -1780,7 +1952,13 @@
       dropProgressSeconds,
       dropCycleSeconds: DROP_CYCLE_SECONDS,
       dropStatus,
-      dropPlan
+      dropPlan,
+      shipyardLevel,
+      shipyardPowerDraw,
+      shipyardHpPerTick,
+      activeShipBuild: station.activeShipBuild,
+      shipQueue: station.shipQueue,
+      shipyardStatus
     };
   }
 
@@ -1998,8 +2176,9 @@
     if (unlockAll) return true;
     if (def.requiresTech && !state.tech[def.requiresTech]) return false;
     if (def.requiresBuilding) {
-      const met = state.planets.some((p) => (p.buildings[def.requiresBuilding.id] || 0) >= def.requiresBuilding.level);
-      if (!met) return false;
+      const reqCount = Math.max(1, Math.floor(Number(def.requiresBuilding.count) || 1));
+      const metCount = state.planets.filter((p) => (p.buildings[def.requiresBuilding.id] || 0) >= def.requiresBuilding.level).length;
+      if (metCount < reqCount) return false;
     }
     if (Number.isFinite(def.requiresPlanets) && def.requiresPlanets > 0) {
       if (!Array.isArray(state.planets) || state.planets.length < def.requiresPlanets) return false;
@@ -2109,6 +2288,7 @@
     const completedBuildings = [];
     const completedTechs = [];
     const completedStationBuildings = [];
+    const completedShips = [];
 
     state.tickAccumulator = finiteNonNeg(state.tickAccumulator, 0) % TICK_INTERVAL_SECONDS;
     if (state.tickAccumulator >= TICK_INTERVAL_SECONDS - 1e-9) {
@@ -2127,7 +2307,8 @@
         dropCycles: dropCyclesExecuted,
         completedBuildings,
         completedTechs,
-        completedStationBuildings
+        completedStationBuildings,
+        completedShips
       };
     }
 
@@ -2248,6 +2429,45 @@
           station.dropProgressSeconds = 0;
           dropCyclesExecuted += 1;
         }
+
+        // Phase 5: Shipyard Slipway Assembly (discrete completion; deferred-cost queue start on idle ticks)
+        const shipyardLevel = station.buildings.shipyard || 0;
+        if (station.unlocked && shipyardLevel >= 1) {
+          const hpGain = getShipyardHullPointsPerTick(state);
+          if (station.activeShipBuild) {
+            const active = station.activeShipBuild;
+            const def = SHIP_DEFS[active.shipId];
+            const targetHp = def ? def.hullPoints : active.totalHullPoints;
+            active.hullPoints += hpGain;
+            if (active.hullPoints >= targetHp - 1e-9) {
+              if (def) {
+                station.ships[def.id] = Math.floor(finiteNonNeg(station.ships[def.id], 0)) + 1;
+                completedShips.push({ id: def.id, count: station.ships[def.id] });
+              }
+              station.activeShipBuild = null;
+              // Leftover hull points discarded; never start/advance next queued ship on same tick.
+            }
+          } else if (station.shipQueue.length > 0) {
+            const nextId = station.shipQueue[0];
+            const def = SHIP_DEFS[nextId];
+            if (!def) {
+              station.shipQueue.shift();
+            } else if (canAfford(station, def.cost)) {
+              spendResources(station.resources, def.cost);
+              station.shipQueue.shift();
+              if (hpGain >= def.hullPoints - 1e-9) {
+                station.ships[def.id] = Math.floor(finiteNonNeg(station.ships[def.id], 0)) + 1;
+                completedShips.push({ id: def.id, count: station.ships[def.id] });
+              } else {
+                station.activeShipBuild = {
+                  shipId: def.id,
+                  hullPoints: hpGain,
+                  totalHullPoints: def.hullPoints
+                };
+              }
+            }
+          }
+        }
       }
 
       completeFinishedJobs(state, completedBuildings, completedTechs, completedStationBuildings, nowMs);
@@ -2264,7 +2484,8 @@
       dropCycles: dropCyclesExecuted,
       completedBuildings,
       completedTechs,
-      completedStationBuildings
+      completedStationBuildings,
+      completedShips
     };
   }
 
@@ -2286,7 +2507,8 @@
         dropCycles: 0,
         completedBuildings: [],
         completedTechs: [],
-        completedStationBuildings: []
+        completedStationBuildings: [],
+        completedShips: []
       };
     }
 
@@ -2301,7 +2523,8 @@
       dropCycles: result.dropCycles,
       completedBuildings: result.completedBuildings,
       completedTechs: result.completedTechs,
-      completedStationBuildings: result.completedStationBuildings
+      completedStationBuildings: result.completedStationBuildings,
+      completedShips: result.completedShips
     };
   }
 
@@ -2519,6 +2742,29 @@
     station.ships = {
       colony_ship: Math.floor(finiteNonNeg(rawShips.colony_ship, 0))
     };
+    const rawActiveShip = rawStation.activeShipBuild;
+    if (
+      rawActiveShip && typeof rawActiveShip === 'object' &&
+      typeof rawActiveShip.shipId === 'string' &&
+      Object.prototype.hasOwnProperty.call(SHIP_DEFS, rawActiveShip.shipId)
+    ) {
+      const def = SHIP_DEFS[rawActiveShip.shipId];
+      const totalHp = finiteNonNeg(rawActiveShip.totalHullPoints, def.hullPoints) > 0
+        ? def.hullPoints
+        : def.hullPoints;
+      station.activeShipBuild = {
+        shipId: def.id,
+        hullPoints: Math.min(totalHp, finiteNonNeg(rawActiveShip.hullPoints, 0)),
+        totalHullPoints: totalHp
+      };
+    } else {
+      station.activeShipBuild = null;
+    }
+    station.shipQueue = Array.isArray(rawStation.shipQueue)
+      ? rawStation.shipQueue
+        .filter((id) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SHIP_DEFS, id))
+        .slice(0, MAX_SHIP_QUEUE_LENGTH)
+      : [];
 
     const createdAt = finiteNonNeg(raw.createdAt, nowMs) || nowMs;
     const activePlanetId = planets.some((p) => p.id === raw.activePlanetId) ? raw.activePlanetId : planets[0].id;
@@ -2580,6 +2826,8 @@
     ELEVATOR_LIFT_CAP_RATIO,
     TIER_1_BASE_OUTPUT,
     TIER_1_TECH_IDS,
+    SHIPYARD_HULL_POINTS_PER_TICK,
+    MAX_SHIP_QUEUE_LENGTH,
     OVERDRIVE_BUILDING_IDS,
     OVERDRIVE_MAX,
     OVERDRIVE_GAIN_RATE,
@@ -2633,6 +2881,10 @@
     getOrbitalFleetList,
     canColonizePlanet,
     colonizePlanet,
+    getShipyardHullPointsPerTick,
+    canQueueShipBuild,
+    queueShipBuild,
+    cancelQueuedShip,
     syncDropPriorityOrder,
     setDropPodsEnabled,
     setPlanetDropReceiveFilter,

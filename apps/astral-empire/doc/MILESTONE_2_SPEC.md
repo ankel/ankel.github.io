@@ -1,6 +1,6 @@
 # Milestone 2 Specification — Solar Station & Orbital Logistics
 
-> **Status:** In Progress — Chunks 1–3 (Solar Station, Space Elevator Uplift, Orbital Fleet & Colonization, Orbital Drop Pods) implemented; Shipyard next. For current Milestone 1 mechanics, see [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md).
+> **Status:** Complete — Chunks 1–4 (Solar Station, Space Elevator Uplift, Orbital Fleet & Colonization, Orbital Drop Pods, Orbital Shipyard) implemented. For current Milestone 1 mechanics, see [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md).
 
 ---
 
@@ -18,7 +18,7 @@ All researched technologies unlock **simultaneously empire-wide** (`state.tech` 
 2. **Default Station Buildings:** **`Solar Satellites`** (`solar_satellites`) and **`Orbital Storage`** (`orbital_storage`) are unlocked immediately on the Solar Station.
 3. **2nd Planet Colonized (any orbit `b–f/g`, free docked Colony Ship):** Player picks any uncolonized world from the **Planet** tab dropdown (previewing its Power, `Fer`, `Sil`, and `Vol` yields and Lv 1 rates) and clicks **Colonize**. Colonizing the 2nd planet unlocks the **`Orbital Drop Pods`** tech node (free cost, research timer).
 4. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets.
-5. **2nd Space Elevator Built (on a 2nd colonized planet):** Bringing a 2nd `Space Elevator Lv 1` online unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
+5. **2nd Space Elevator Built (on a 2nd colonized planet):** Completing a 2nd `Space Elevator Lv 1` (`space_elevator >= 1` on `2+` colonized planets, plus `Orbital Drop Pods` researched) unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
 6. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (flat orbital cost — no per-ship cost growth; primary sink for orbital `Vol`, with starter orbital `Vol` covering `50%` of the first Shipyard-built Colony Ship) for expanding to the remaining orbits in the system and eventually deeper-space systems.
 
 ---
@@ -59,7 +59,7 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 | `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | `+25 MW/Lv`, Curve B `[-1, 4, -3, 1]` |
 | `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + L² + 2L)` per resource |
 | `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + L² + 2L)` resources from Orbit every `30s` of powered operation | `15 MW × L` (shed when paused) + `5%` payload loss (halted on Station brownout) | Inline **`[Drops: Active / Paused]`** toggle |
-| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | `20 MW × L` | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab; adds `10 × L` hull points per `5s` tick |
+| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | **Constant** `20 MW × L` (no pause toggle; brownout throttles hull assembly) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab; adds `10 × L × stationGridEfficiency` hull points per `5s` tick |
 
 #### Sub-Tab 2: `Logistics`
 - **Drop Cycle Header:**
@@ -72,9 +72,10 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 #### Sub-Tab 3: `Shipyard` *(disabled pill until `shipyard >= 1`)*
 - Disabled pill while `shipyard === 0` showing unlock hint (`2nd Space Elevator` → `Orbital Shipyard` tech → `Shipyard Lv 1`).
 - Once unlocked:
-  1. **Active Slipway Queue** bar at top (current ship build + hull points progress bar).
+  1. **Active Slipway Queue** bar at top (current ship build + hull points progress bar, waiting-for-resources notice with short cost chips, and removable FIFO queued orders list).
   2. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Hull Points + Flat Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
-- **Hull-Point Assembly Rule:** Each ship blueprint defines a **`hullPoints`** requirement (larger ships require more hull points). Every `5s` economy tick, an active Shipyard adds **`10 × L × stationGridEfficiency`** hull points to the current ship. When accumulated points reach `>= ship.hullPoints`, that single ship completes on that tick and any leftover hull points are discarded — **never completing one ship and starting/advancing the next on the same tick**.
+- **FIFO Slipway Queue & Deferred Payment:** Clicking **`[ Build +1 ]`** starts construction immediately if the slipway is idle, the queue is empty, and Orbital Storage can afford the ship's flat cost; otherwise the ship is appended to `solarStation.shipQueue` (cap `50`) **without deducting resources**. Cost is subtracted only when a ship is about to enter construction. If Orbital Storage cannot afford the head of the queue on a `5s` tick, it remains queued and retries on the next `5s` tick. Unstarted queued ships can be removed cleanly via `×` with zero resource mutation.
+- **Hull-Point Assembly Rule:** Each ship blueprint defines a **`hullPoints`** requirement (larger ships require more hull points). Every `5s` economy tick, an active Shipyard adds **`10 × L × stationGridEfficiency`** hull points to the current ship (constant `20 MW × L` draw; brownout throttles proportionally rather than hard-locking). When accumulated points reach `>= ship.hullPoints`, that single ship completes on that tick and any leftover hull points are discarded — **never completing one ship and starting/advancing the next on the same tick**.
 
 #### Sub-Tab 4: `Orbital Fleet`
 - Always available once the Solar Station is unlocked.
@@ -178,11 +179,13 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
   2. Surface production across all planets.
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
   4. **Orbital Drop Pods (`Orbit → Planets`):** `dropProgressSeconds` charges continuously up to `30s` only when unpaused and Station grid efficiency is `100%`; on the `5s` tick when `dropProgressSeconds >= 30s`, execute top-down priority allocation (`dropPriorityOrder`, per-planet equal-share water-filling with `D(L) = 595 × (1 + L² + 2L)` and `5%` payload loss), then reset `dropProgressSeconds = 0`.
-  5. **Shipyard Slipway Assembly:** if a ship build is active and `shipyard >= 1`, add `10 × L × stationGridEfficiency` hull points per `5s` tick. When accumulated hull points reach `>= ship.hullPoints`, complete that ship, increment `solarStation.ships[shipId]`, and discard any remaining points on that tick (never completing one ship and starting/advancing the next on the same tick).
+  5. **Shipyard Slipway Assembly:** with constant `20 MW × L` Station draw when `shipyard >= 1`, compute `hpGain = 10 × L × stationGridEfficiency`:
+     - If `activeShipBuild` is running, add `hpGain` to `activeShipBuild.hullPoints`; when `>= totalHullPoints`, complete that single ship, increment `solarStation.ships[shipId]`, clear `activeShipBuild`, and discard leftover hull points (**never completing one ship and starting/advancing the next on the same tick**).
+     - Otherwise, if `shipQueue` is non-empty, peek `shipQueue[0]`. If Orbital Storage can afford its flat cost, deduct cost now, shift it off `shipQueue`, and apply this tick's `hpGain` (completing immediately if `hpGain >= ship.hullPoints`, otherwise saving `activeShipBuild`). If Orbital Storage cannot afford it, keep it at the head of `shipQueue` and retry on the next `5s` tick.
   *(Running lift before drop prevents ping-ponging a freshly dropped resource straight back up on the same tick.)*
 - **Save Schema (`version: 2`, no `v1` migration during active development):**
-  - Stores `galaxy`, `planets: [homeworld, ...]` (each with its own `resources`, `buildings`, `elevatorEnabled`, `dropReceiveFilter`, and `activeBuilds`), `activePlanetId`, shared empire `tech` + `activeTechBuilds`, and `solarStation` (`unlocked`, `buildings`, `resources`, `activeBuilds`, `dropPodsEnabled`, `dropProgressSeconds`, `dropPriorityOrder`, `ships`).
-  - Existing `v2` saves missing `dropPriorityOrder` or `tech.orbital_drop_pods` backfill cleanly on load.
+  - Stores `galaxy`, `planets: [homeworld, ...]` (each with its own `resources`, `buildings`, `elevatorEnabled`, `dropReceiveFilter`, and `activeBuilds`), `activePlanetId`, shared empire `tech` + `activeTechBuilds`, and `solarStation` (`unlocked`, `buildings`, `resources`, `activeBuilds`, `dropPodsEnabled`, `dropProgressSeconds`, `dropPriorityOrder`, `activeShipBuild`, `shipQueue`, `ships`).
+  - Existing `v2` saves missing `dropPriorityOrder`, `tech.orbital_drop_pods`, `tech.orbital_shipyard`, `activeShipBuild`, or `shipQueue` backfill cleanly on load.
   - Unparseable, future, or older/incompatible saves (including `v1`) pause autosave and open `#saveErrorDialog` offering **Start New Game** or **Choose Seed…** instead of silently migrating or overwriting.
   - Gate Station unlock strictly on **`milestoneWon === true`** (granting the free Solar Station, starter stockpile, and `1` free docked Colony Ship automatically when Homeworld's Space Elevator Lv 1 is `ON` at `100%` grid efficiency).
 
