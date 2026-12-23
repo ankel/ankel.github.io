@@ -103,10 +103,10 @@ $$\text{orbitalCap}(L) = 3.5 \times 3{,}400 \times (1 + 2L^3) = 11{,}900 \times 
   - `Lv 0 → Lv 1` (`starterCost`): `{ ferrite: 17000, silicates: 12750, volatiles: 7650 }`, duration `120s` (constructing the tether).
   - `Lv 2+` (climber upgrades): **`1/10th` base** `{ ferrite: 1700, silicates: 1275, volatiles: 765 } × f(n)` on Curve B `[-1, 4, -3, 1]` (`Lv 2: 5,100 Fer`, `Lv 3: 18,700 Fer`, `Lv 4: 52,700 Fer`, fitting cleanly inside `Storage Depot Lv 2/3`).
 - **Power & Toggle:** Draws constant `20 MW × L_e` on the planet's surface grid **while toggled `ON`**. Toggling `OFF` sheds the `MW` draw and pauses uplift. Later planetary brownouts only throttle/pause that planet's uplift — they never re-lock the `Solar` tab.
-- **Per-Level Upkeep & Lift Capacity** (relative to `Lv 1` extractor `baseOutput`: `2.5 Fer / 1.8 Sil / 1.2 Vol` per `5s`):
-  - **Flat material upkeep per active lift tick:** `U(L_e, k) = 0.10 × L_e × baseOutput[k]` (`0.25 Fer`, `0.18 Sil`, `0.12 Vol` per `5s` × `L_e`; `0` for Tier-2+ exotic resources). Same flat upkeep paid whether 1 or 3 resources are at cap.
-  - **Per-tick lift capacity:** `liftCap(L_e, r) = 0.75 × L_e × baseOutput[r]` (`1.875 Fer`, `1.35 Sil`, `0.90 Vol` per `5s` × `L_e`, i.e. `1,350 Fer / 972 Sil / 648 Vol` per hour at `Lv 1`).
-  - *Sanity bound:* On a worst-case `50%`-roll Tier-1 planet at `Extractor Lv 1` (`0.60 Vol/5s`), `Elevator Lv 1` upkeep is `0.12 Vol/5s` (`5×` margin).
+- **Per-Level Upkeep & Lift Capacity** (relative to uniform Tier-1 `Lv 1` extractor `baseOutput`: `3 Fer / 3 Sil / 3 Vol` per `5s`):
+  - **Flat material upkeep per active lift tick:** `U(L_e, k) = 0.10 × L_e × baseOutput[k]` (`0.30 Fer`, `0.30 Sil`, `0.30 Vol` per `5s` × `L_e`; `0` for Tier-2+ exotic resources). Same flat upkeep paid whether 1 or 3 resources are at cap.
+  - **Per-tick lift capacity:** `liftCap(L_e, r) = 0.75 × L_e × baseOutput[r]` (`2.25 Fer`, `2.25 Sil`, `2.25 Vol` per `5s` × `L_e`, i.e. `1,620` each per hour at `Lv 1`).
+  - *Sanity bound:* On a worst-case `50%`-roll Tier-1 planet at `Extractor Lv 1` (`1.50/5s`), `Elevator Lv 1` upkeep is `0.30/5s` (`5×` margin).
 
 ### Exact Per-Tick Equations (With Epsilon & Simultaneous Allocation)
 Let $S_r$ be surface stock at tick start, $\text{cap}$ the planet's unified surface cap, $P_r$ brownout-adjusted production this `5s` tick, $U_r$ flat upkeep ($0$ for exotics), $\text{liftCap}_r(L_e)$, and $\text{orbFree}_r$ Orbital Storage free space for resource $r$.

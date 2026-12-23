@@ -29,6 +29,7 @@
   };
   const ELEVATOR_UPKEEP_RATIO = 0.10;
   const ELEVATOR_LIFT_CAP_RATIO = 0.75;
+  const TIER_1_BASE_OUTPUT = 3; // Uniform per-5s base production across all Tier-1 extractors
   const RESOURCE_EXTRACTOR_MAP = Object.freeze({
     ferrite: 'ferrite_miner',
     silicates: 'silicate_extractor',
@@ -179,7 +180,7 @@
       shortDesc: 'Excavates dense iron-rich basalt regolith for colony structures.',
       requiresTech: null,
       maxLevel: Infinity,
-      baseOutput: 2.5,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'ferrite',
       powerDrawPerLevel: 4,
       scalingCoeffs: BUILDING_SCALING_COEFFS.ferrite_miner,
@@ -198,7 +199,7 @@
       shortDesc: 'Refines crystalline sands for solar optics, storage liners, and sensors.',
       requiresTech: 'silicates_and_storage',
       maxLevel: Infinity,
-      baseOutput: 1.8,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'silicates',
       powerDrawPerLevel: 6,
       scalingCoeffs: BUILDING_SCALING_COEFFS.silicate_extractor,
@@ -219,7 +220,7 @@
       shortDesc: 'Captures subsurface ice and cryo-gases for propellant and telemetry.',
       requiresTech: 'volatiles',
       maxLevel: Infinity,
-      baseOutput: 1.2,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'volatiles',
       powerDrawPerLevel: 8,
       scalingCoeffs: BUILDING_SCALING_COEFFS.volatile_harvester,
@@ -2148,6 +2149,7 @@
     SHIP_DEFS,
     ELEVATOR_UPKEEP_RATIO,
     ELEVATOR_LIFT_CAP_RATIO,
+    TIER_1_BASE_OUTPUT,
     OVERDRIVE_BUILDING_IDS,
     OVERDRIVE_MAX,
     OVERDRIVE_GAIN_RATE,

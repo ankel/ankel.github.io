@@ -538,14 +538,20 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     home.multipliers = { power: 1.2, ferrite: 1.2, silicates: 1.2, volatiles: 1.2 };
     home.buildings.solar = 5;
     home.buildings.storage_depot = 3; // cap 187,000
-    home.buildings.ferrite_miner = 3; // 9.0/5s
-    home.buildings.silicate_extractor = 3; // 6.48/5s
-    home.buildings.volatile_harvester = 3; // 4.32/5s
+    home.buildings.ferrite_miner = 3; // 10.8/5s
+    home.buildings.silicate_extractor = 3; // 10.8/5s
+    home.buildings.volatile_harvester = 3; // 10.8/5s
     home.buildings.space_elevator = 1;
     home.elevatorEnabled = true;
     state.milestoneWon = true;
     unlockSolarStation(state);
     state.solarStation.resources = { ferrite: 0, silicates: 0, volatiles: 0 };
+
+    // All Tier-1 resource extractors share the same baseOutput
+    assert.equal(BUILDING_DEFS.silicate_extractor.baseOutput, BUILDING_DEFS.ferrite_miner.baseOutput);
+    assert.equal(BUILDING_DEFS.volatile_harvester.baseOutput, BUILDING_DEFS.ferrite_miner.baseOutput);
+    const silProd = 3 * BUILDING_DEFS.silicate_extractor.baseOutput * 1.2;
+    const volProd = 3 * BUILDING_DEFS.volatile_harvester.baseOutput * 1.2;
 
     const cap = getUnifiedStorageCap(3);
     const upkeep = getElevatorUpkeepPerTick(1);
@@ -564,8 +570,8 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     assert.equal(home.resources.ferrite, cap);
     assert.ok(Math.abs(state.solarStation.resources.ferrite - liftCap.ferrite) < 1e-9);
     // Sil below cap received P - U; Vol below cap received P - U
-    assert.ok(Math.abs(home.resources.silicates - (1000 + 6.48 - upkeep.silicates)) < 1e-9);
-    assert.ok(Math.abs(home.resources.volatiles - (1000 + 4.32 - upkeep.volatiles)) < 1e-9);
+    assert.ok(Math.abs(home.resources.silicates - (1000 + silProd - upkeep.silicates)) < 1e-9);
+    assert.ok(Math.abs(home.resources.volatiles - (1000 + volProd - upkeep.volatiles)) < 1e-9);
 
     // Upkeep guard: if volatiles cannot pay upkeep, status is low_upkeep and 0 is lifted/deducted
     home.buildings.volatile_harvester = 0;
@@ -574,7 +580,7 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     assert.equal(guardPreview.perPlanet[home.id].status, 'low_upkeep');
     tick(state, 5, 11000);
     assert.equal(home.resources.volatiles, 0);
-    assert.ok(Math.abs(home.resources.silicates - (1000 + 6.48)) < 1e-9); // no upkeep deducted!
+    assert.ok(Math.abs(home.resources.silicates - (1000 + silProd)) < 1e-9); // no upkeep deducted!
 
     // Orbit full: 0 lifted, 0 upkeep deducted
     home.buildings.volatile_harvester = 3;
@@ -583,7 +589,7 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     const fullPreview = computeSpaceElevatorUplift(state);
     assert.equal(fullPreview.perPlanet[home.id].status, 'orbit_full');
     tick(state, 5, 16000);
-    assert.ok(Math.abs(home.resources.silicates - (1000 + 6.48)) < 1e-9);
+    assert.ok(Math.abs(home.resources.silicates - (1000 + silProd)) < 1e-9);
 
     // Brownout and OFF pause uplift completely
     state.solarStation.resources.ferrite = 0;
@@ -603,19 +609,20 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     for (const p of [pA, pB]) {
       p.multipliers = { power: 2, ferrite: 2, silicates: 2, volatiles: 2 };
       p.buildings.solar = 5;
-      p.buildings.ferrite_miner = 5; // 25/5s
+      p.buildings.ferrite_miner = 5; // 30/5s
       p.buildings.silicate_extractor = 5;
       p.buildings.volatile_harvester = 5;
-      p.buildings.space_elevator = 2; // liftCap ferrite = 3.75/5s
+      p.buildings.space_elevator = 2; // liftCap ferrite = 4.5/5s
       p.elevatorEnabled = true;
       p.resources = { ferrite: cap, silicates: 100, volatiles: 100 };
     }
-    pA.buildings.space_elevator = 1; // liftCap ferrite = 1.875/5s (smaller than equal share!)
+    pA.buildings.space_elevator = 1; // liftCap ferrite = 2.25/5s (smaller than equal share!)
 
     state.milestoneWon = true;
     unlockSolarStation(state);
     const orbCap = getOrbitalStorageCap(0);
-    // Only 5.0 Fer of orbital headroom: equal share is 2.5, pA caps at 1.875, pB gets remaining 3.125
+    const liftCapA = getElevatorLiftCapPerTick(1).ferrite;
+    // Only 5.0 Fer of orbital headroom: equal share is 2.5, pA caps at 2.25, pB gets remaining 2.75
     state.solarStation.resources = { ferrite: orbCap - 5.0, silicates: 0, volatiles: 0 };
 
     const res = tick(state, 5, 6000);
@@ -625,8 +632,8 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     previewState.planets = state.planets.map((p) => ({ ...p, resources: { ...p.resources }, buildings: { ...p.buildings } }));
     previewState.solarStation = { ...state.solarStation, resources: { ferrite: orbCap - 5.0, silicates: 0, volatiles: 0 } };
     const wf = computeSpaceElevatorUplift(previewState);
-    assert.ok(Math.abs(wf.perPlanet[pA.id].lifted.ferrite - 1.875) < 1e-9);
-    assert.ok(Math.abs(wf.perPlanet[pB.id].lifted.ferrite - 3.125) < 1e-9);
+    assert.ok(Math.abs(wf.perPlanet[pA.id].lifted.ferrite - liftCapA) < 1e-9);
+    assert.ok(Math.abs(wf.perPlanet[pB.id].lifted.ferrite - (5.0 - liftCapA)) < 1e-9);
   });
 
   it('pays Solar Station builds strictly from Orbital Storage and advances station timers in tick()', () => {
