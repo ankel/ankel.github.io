@@ -29,11 +29,21 @@
   };
   const ELEVATOR_UPKEEP_RATIO = 0.10;
   const ELEVATOR_LIFT_CAP_RATIO = 0.75;
+  const TIER_1_BASE_OUTPUT = 3; // Uniform per-5s base production across all Tier-1 extractors
   const RESOURCE_EXTRACTOR_MAP = Object.freeze({
     ferrite: 'ferrite_miner',
     silicates: 'silicate_extractor',
     volatiles: 'volatile_harvester'
   });
+  const OVERDRIVE_BUILDING_IDS = Object.freeze([
+    'ferrite_miner',
+    'silicate_extractor',
+    'volatile_harvester'
+  ]);
+  const OVERDRIVE_MAX = 0.5;
+  const OVERDRIVE_GAIN_RATE = 0.01;
+  const OVERDRIVE_BASE_DECAY_RATE = 0.01;
+  const OVERDRIVE_DECAY_STEP = 0.02;
   const STATION_BUILDING_ORDER = ['solar_satellites', 'orbital_storage'];
   const ALL_STATION_BUILDING_IDS = ['solar_satellites', 'orbital_storage', 'shipyard', 'orbital_drop_pods'];
 
@@ -170,7 +180,7 @@
       shortDesc: 'Excavates dense iron-rich basalt regolith for colony structures.',
       requiresTech: null,
       maxLevel: Infinity,
-      baseOutput: 2.5,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'ferrite',
       powerDrawPerLevel: 4,
       scalingCoeffs: BUILDING_SCALING_COEFFS.ferrite_miner,
@@ -189,7 +199,7 @@
       shortDesc: 'Refines crystalline sands for solar optics, storage liners, and sensors.',
       requiresTech: 'silicates_and_storage',
       maxLevel: Infinity,
-      baseOutput: 1.8,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'silicates',
       powerDrawPerLevel: 6,
       scalingCoeffs: BUILDING_SCALING_COEFFS.silicate_extractor,
@@ -210,7 +220,7 @@
       shortDesc: 'Captures subsurface ice and cryo-gases for propellant and telemetry.',
       requiresTech: 'volatiles',
       maxLevel: Infinity,
-      baseOutput: 1.2,
+      baseOutput: TIER_1_BASE_OUTPUT,
       outputResource: 'volatiles',
       powerDrawPerLevel: 8,
       scalingCoeffs: BUILDING_SCALING_COEFFS.volatile_harvester,
@@ -616,6 +626,7 @@
         silicates: true,
         volatiles: true
       },
+      overdrive: createOverdriveMap(),
       activeBuilds: {}
     };
   }
@@ -665,6 +676,7 @@
         space_elevator: false
       },
       activeTechBuilds: {},
+      overdriveTarget: null,
       solarStation: createSolarStationState(),
       techTabUnlocked: false,
       milestoneWon: false,
@@ -932,6 +944,7 @@
         unlockSolarStation(state);
       }
 
+      resetAllOverdrive(state);
       return true;
     }
 
@@ -1033,6 +1046,207 @@
     return allocated;
   }
 
+  function isOverdriveBuilding(buildingId) {
+    return OVERDRIVE_BUILDING_IDS.includes(buildingId);
+  }
+
+  function createOverdriveMap() {
+    return {
+      ferrite_miner: 0,
+      silicate_extractor: 0,
+      volatile_harvester: 0
+    };
+  }
+
+  function ensurePlanetOverdrive(planet) {
+    if (!planet || typeof planet !== 'object') return createOverdriveMap();
+    if (!planet.overdrive || typeof planet.overdrive !== 'object') {
+      planet.overdrive = createOverdriveMap();
+    }
+    for (const id of OVERDRIVE_BUILDING_IDS) {
+      const raw = Number(planet.overdrive[id]);
+      if (!Number.isFinite(raw) || raw <= 0) {
+        planet.overdrive[id] = 0;
+      } else {
+        planet.overdrive[id] = Math.min(OVERDRIVE_MAX, raw);
+      }
+    }
+    return planet.overdrive;
+  }
+
+  function isPlanetBrownout(planetOrState, planetId) {
+    const planet = resolvePlanet(planetOrState, planetId);
+    if (!planet || !planet.buildings || !planet.multipliers) return false;
+    const b = planet.buildings;
+    const solarSupply = (b.solar || 0) * BUILDING_DEFS.solar.baseOutput * planet.multipliers.power;
+    const powerSupply = BASE_POWER_SUPPLY + solarSupply;
+    let powerDemand = 0;
+    for (const id of BUILDING_ORDER) {
+      if (id === 'space_elevator' && planet.elevatorEnabled === false) continue;
+      powerDemand += (b[id] || 0) * BUILDING_DEFS[id].powerDrawPerLevel;
+    }
+    return powerDemand > powerSupply + 1e-9;
+  }
+
+  function resetPlanetOverdrive(state, planet) {
+    if (planet && typeof planet === 'object') {
+      planet.overdrive = createOverdriveMap();
+      if (state && state.overdriveTarget && state.overdriveTarget.planetId === planet.id) {
+        state.overdriveTarget = null;
+      }
+    }
+  }
+
+  function getBuildingOverdrive(planetOrState, buildingId, planetId) {
+    if (!isOverdriveBuilding(buildingId)) return 0;
+    const planet = resolvePlanet(planetOrState, planetId);
+    if (!planet || (planet.buildings && planet.buildings[buildingId] || 0) < 1) return 0;
+    if (isPlanetBrownout(planet)) return 0;
+    return ensurePlanetOverdrive(planet)[buildingId];
+  }
+
+  function getOverdriveDecayRate(activeCount) {
+    const count = Math.floor(Number(activeCount) || 0);
+    if (count <= 0) return 0;
+    return OVERDRIVE_BASE_DECAY_RATE + OVERDRIVE_DECAY_STEP * (count - 1);
+  }
+
+  function getValidOverdriveTarget(state) {
+    if (!state || typeof state !== 'object' || !state.overdriveTarget || typeof state.overdriveTarget !== 'object') {
+      return null;
+    }
+    const { planetId, buildingId } = state.overdriveTarget;
+    if (!isOverdriveBuilding(buildingId)) {
+      state.overdriveTarget = null;
+      return null;
+    }
+    const planet = getPlanetById(state, planetId);
+    if (!planet || (planet.buildings && planet.buildings[buildingId] || 0) < 1 || isPlanetBrownout(planet)) {
+      state.overdriveTarget = null;
+      return null;
+    }
+    return { planet, buildingId };
+  }
+
+  function getActiveOverdriveCount(state) {
+    if (!state || !Array.isArray(state.planets)) return 0;
+    const target = getValidOverdriveTarget(state);
+    let count = 0;
+    for (const planet of state.planets) {
+      if (isPlanetBrownout(planet)) continue;
+      const od = ensurePlanetOverdrive(planet);
+      for (const bId of OVERDRIVE_BUILDING_IDS) {
+        if ((planet.buildings && planet.buildings[bId] || 0) < 1) continue;
+        const isTarget = Boolean(target && target.planet.id === planet.id && target.buildingId === bId);
+        if (isTarget || od[bId] > 1e-9) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  function setOverdriveTarget(state, planetId, buildingId) {
+    if (!state || typeof state !== 'object') return false;
+    if (!isOverdriveBuilding(buildingId)) {
+      state.overdriveTarget = null;
+      return false;
+    }
+    const planet = getPlanetById(state, planetId);
+    if (!planet || (planet.buildings && planet.buildings[buildingId] || 0) < 1 || isPlanetBrownout(planet)) {
+      state.overdriveTarget = null;
+      return false;
+    }
+    state.overdriveTarget = { planetId: planet.id, buildingId };
+    return true;
+  }
+
+  function clearOverdriveTarget(state) {
+    if (!state || typeof state !== 'object') return;
+    state.overdriveTarget = null;
+  }
+
+  function resetAllOverdrive(state) {
+    if (!state || typeof state !== 'object') return;
+    state.overdriveTarget = null;
+    if (!Array.isArray(state.planets)) return;
+    for (const planet of state.planets) {
+      if (!planet || typeof planet !== 'object') continue;
+      planet.overdrive = createOverdriveMap();
+    }
+  }
+
+  function stepOverdrive(state, dt) {
+    if (!state || !Array.isArray(state.planets) || !Number.isFinite(dt) || dt <= 0) return;
+    const target = getValidOverdriveTarget(state);
+    let rem = dt;
+
+    while (rem > 1e-9) {
+      let activeCount = 0;
+      let targetOd = null;
+      let targetId = null;
+      const decaying = [];
+
+      for (const planet of state.planets) {
+        if (isPlanetBrownout(planet)) {
+          resetPlanetOverdrive(state, planet);
+          continue;
+        }
+        const od = ensurePlanetOverdrive(planet);
+        for (const bId of OVERDRIVE_BUILDING_IDS) {
+          if ((planet.buildings && planet.buildings[bId] || 0) < 1) {
+            od[bId] = 0;
+            continue;
+          }
+          const isTarget = Boolean(target && target.planet.id === planet.id && target.buildingId === bId);
+          if (od[bId] <= 1e-9) {
+            od[bId] = 0;
+          }
+          if (isTarget) {
+            activeCount += 1;
+            targetOd = od;
+            targetId = bId;
+          } else if (od[bId] > 0) {
+            activeCount += 1;
+            decaying.push({ od, id: bId, val: od[bId] });
+          }
+        }
+      }
+
+      if (activeCount === 0) break;
+
+      const decayRate = decaying.length > 0 ? getOverdriveDecayRate(activeCount) : 0;
+      let step = rem;
+      if (decayRate > 0) {
+        for (const item of decaying) {
+          const toZero = item.val / decayRate;
+          if (toZero < step) step = toZero;
+        }
+      }
+
+      if (step <= 1e-12) {
+        for (const item of decaying) {
+          if (item.od[item.id] <= 1e-9) item.od[item.id] = 0;
+        }
+        break;
+      }
+
+      if (targetOd && targetId) {
+        targetOd[targetId] = Math.min(OVERDRIVE_MAX, targetOd[targetId] + OVERDRIVE_GAIN_RATE * step);
+      }
+      for (const item of decaying) {
+        const nextVal = item.val - decayRate * step;
+        item.od[item.id] = nextVal <= 1e-9 ? 0 : nextVal;
+      }
+
+      rem -= step;
+    }
+  }
+
+  function serializeState(state) {
+    return JSON.stringify(state, (key, value) => (key === 'overdrive' || key === 'overdriveTarget' ? undefined : value));
+  }
+
   function getDerivedRates(planetOrState, planetId) {
     const planet = resolvePlanet(planetOrState, planetId);
     const caps = getStorageCaps(planet);
@@ -1053,10 +1267,21 @@
 
     const ferriteTricklePerTick = (b.ferrite_miner || 0) === 0 ? BASE_FERRITE_TRICKLE : 0;
 
+    const overdrive = {
+      ferrite: getBuildingOverdrive(planet, 'ferrite_miner'),
+      silicates: getBuildingOverdrive(planet, 'silicate_extractor'),
+      volatiles: getBuildingOverdrive(planet, 'volatile_harvester')
+    };
+    const overdriveMultipliers = {
+      ferrite: 1 + overdrive.ferrite,
+      silicates: 1 + overdrive.silicates,
+      volatiles: 1 + overdrive.volatiles
+    };
+
     const ratesPerTick = {
-      ferrite: ferriteTricklePerTick + (b.ferrite_miner || 0) * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency,
-      silicates: (b.silicate_extractor || 0) * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency,
-      volatiles: (b.volatile_harvester || 0) * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency
+      ferrite: ferriteTricklePerTick + (b.ferrite_miner || 0) * BUILDING_DEFS.ferrite_miner.baseOutput * mult.ferrite * gridEfficiency * overdriveMultipliers.ferrite,
+      silicates: (b.silicate_extractor || 0) * BUILDING_DEFS.silicate_extractor.baseOutput * mult.silicates * gridEfficiency * overdriveMultipliers.silicates,
+      volatiles: (b.volatile_harvester || 0) * BUILDING_DEFS.volatile_harvester.baseOutput * mult.volatiles * gridEfficiency * overdriveMultipliers.volatiles
     };
 
     const rates = {
@@ -1081,6 +1306,8 @@
       powerNet: powerSupply - powerDemand,
       gridEfficiency,
       isBrownout,
+      overdrive,
+      overdriveMultipliers,
       rates,
       ratesPerTick,
       baseRates
@@ -1235,6 +1462,9 @@
     const planet = resolvePlanet(state, planetId);
     if (!planet) return false;
     planet.elevatorEnabled = Boolean(enabled);
+    if (isPlanetBrownout(planet)) {
+      resetPlanetOverdrive(state, planet);
+    }
     maybeCompleteMilestone(state, nowMs);
     return true;
   }
@@ -1470,6 +1700,9 @@
           }
         }
       }
+      if (isPlanetBrownout(planet)) {
+        resetPlanetOverdrive(state, planet);
+      }
     }
 
     const activeTech = ensureTechBuilds(state);
@@ -1561,6 +1794,8 @@
         station.activeBuilds[bId].progress += stepDt;
       }
 
+      stepOverdrive(state, stepDt);
+
       state.tickAccumulator += stepDt;
       remaining -= stepDt;
 
@@ -1620,6 +1855,7 @@
   }
 
   function simulateOfflineProgress(state, nowMs = Date.now(), maxOfflineSeconds = MAX_OFFLINE_SECONDS) {
+    resetAllOverdrive(state);
     const rawElapsed = Math.max(0, (nowMs - (state.lastTickAt || nowMs)) / 1000);
     const capped = rawElapsed > maxOfflineSeconds;
     const elapsedSec = Math.min(maxOfflineSeconds, rawElapsed);
@@ -1875,6 +2111,7 @@
       activePlanetId,
       tech,
       activeTechBuilds,
+      overdriveTarget: null,
       solarStation: station,
       techTabUnlocked: Boolean(raw.techTabUnlocked) || planets.some((p) => p.buildings.ferrite_miner >= 3),
       milestoneWon: Boolean(raw.milestoneWon),
@@ -1912,6 +2149,12 @@
     SHIP_DEFS,
     ELEVATOR_UPKEEP_RATIO,
     ELEVATOR_LIFT_CAP_RATIO,
+    TIER_1_BASE_OUTPUT,
+    OVERDRIVE_BUILDING_IDS,
+    OVERDRIVE_MAX,
+    OVERDRIVE_GAIN_RATE,
+    OVERDRIVE_BASE_DECAY_RATE,
+    OVERDRIVE_DECAY_STEP,
     PLANET_ORBITS,
     STARTER_PLANET_MULTIPLIER,
     SYSTEM_MIN_PLANETS,
@@ -1967,6 +2210,14 @@
     getElevatorUpkeepPerTick,
     getElevatorLiftCapPerTick,
     waterFillEqualShare,
+    isPlanetBrownout,
+    isOverdriveBuilding,
+    getBuildingOverdrive,
+    getActiveOverdriveCount,
+    getOverdriveDecayRate,
+    setOverdriveTarget,
+    clearOverdriveTarget,
+    resetAllOverdrive,
     getDerivedRates,
     computeSpaceElevatorUplift,
     getOrbitalDerivedRates,
@@ -1988,7 +2239,8 @@
     tick,
     simulateOfflineProgress,
     isFutureSaveVersion,
-    validateLoadedState
+    validateLoadedState,
+    serializeState
   };
 
   if (typeof window !== 'undefined') {
