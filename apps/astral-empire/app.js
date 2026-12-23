@@ -2904,9 +2904,22 @@
       }
     }
 
-    for (const s of result.completedShips || []) {
+    const completedShipsList = result.completedShips || [];
+    if (completedShipsList.length === 1) {
+      const s = completedShipsList[0];
       const def = Engine.SHIP_DEFS[s.id];
       showToast(`${def ? def.name : s.id} #${s.count} docked in Orbital Fleet!`);
+    } else if (completedShipsList.length > 1) {
+      const counts = new Map();
+      for (const s of completedShipsList) {
+        counts.set(s.id, (counts.get(s.id) || 0) + 1);
+      }
+      const parts = Array.from(counts.entries()).map(([id, n]) => {
+        const def = Engine.SHIP_DEFS[id];
+        const name = def ? def.name : id;
+        return n > 1 ? `${n}× ${name}` : name;
+      });
+      showToast(`${parts.join(', ')} docked in Orbital Fleet!`);
     }
 
     for (const t of result.completedTechs) {
