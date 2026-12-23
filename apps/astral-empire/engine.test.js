@@ -1916,54 +1916,122 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     approxEqual(state.solarStation.resources.volatiles, t2.lifted.volatiles - 2, 1e-6);
   });
 
-  it('completes ships discretely, discards leftover HP, and throttles proportionally under Station brownout', () => {
+  it('rolls over excess hull points across queued ships, discards when empty or blocked, and throttles under brownout', () => {
     const start = 1000;
-    const state = createCheckpointGame(4, 'AE-SY-DISCRETE', start);
+    const state = createCheckpointGame(4, 'AE-SY-ROLL', start);
     setDropPodsEnabled(state, false);
     for (const p of state.planets) setSpaceElevatorEnabled(state, false, p.id);
     const cost = SHIP_DEFS.colony_ship.cost;
 
-    // Queue 2 Colony Ships at Shipyard Lv 1 (10 HP/5s -> 120 ticks = 600s each)
+    // Exact completion at Shipyard Lv 1 (10 HP/5s -> 120 ticks = 600s each):
+    // Ship #1 completes at 600s and immediately promotes affordable queued Ship #2 at 0 HP
     assert.equal(queueShipBuild(state, 'colony_ship', start).status, 'started');
     assert.equal(queueShipBuild(state, 'colony_ship', start).status, 'queued');
 
     const rFinish1 = tick(state, 600, start + 600_000);
     assert.equal(rFinish1.completedShips.length, 1);
     assert.equal(state.solarStation.ships.colony_ship, 1);
-    assert.equal(state.solarStation.activeShipBuild, null);
-    assert.equal(state.solarStation.shipQueue.length, 1);
-    // Second ship cost must NOT have been deducted on completion tick
-    assert.deepEqual(state.solarStation.resources, {
-      ferrite: 6000 - cost.ferrite,
-      silicates: 4000 - cost.silicates,
-      volatiles: 4800 - cost.volatiles
-    });
-
-    // Next 5s tick starts ship #2, deducts its cost, and adds 10 HP
-    tick(state, 5, start + 605_000);
     assert.equal(state.solarStation.shipQueue.length, 0);
-    assert.ok(state.solarStation.activeShipBuild);
-    approxEqual(state.solarStation.activeShipBuild.hullPoints, 10, 1e-6);
+    assert.deepEqual(state.solarStation.activeShipBuild, {
+      shipId: 'colony_ship',
+      hullPoints: 0,
+      totalHullPoints: SHIP_DEFS.colony_ship.hullPoints
+    });
     assert.deepEqual(state.solarStation.resources, {
       ferrite: 6000 - cost.ferrite * 2,
       silicates: 4000 - cost.silicates * 2,
       volatiles: 4800 - cost.volatiles * 2
     });
 
-    // Overshoot leftover HP discard check: Shipyard Lv 7 -> 70 HP/5s; 18 ticks = 1260 HP (60 HP leftover discarded)
+    // Next 5s tick adds 10 HP; Ship #2 finishes at exact 1200s total (240 ticks for 2 ships)
+    tick(state, 5, start + 605_000);
+    approxEqual(state.solarStation.activeShipBuild.hullPoints, 10, 1e-6);
+    const rFinish2 = tick(state, 595, start + 1_200_000);
+    assert.equal(rFinish2.completedShips.length, 1);
+    assert.equal(state.solarStation.ships.colony_ship, 2);
+    assert.equal(state.solarStation.activeShipBuild, null);
+
+    // Overshoot HP rollover: Shipyard Lv 7 -> 70 HP/5s; 18 ticks = 1260 HP -> Ship #1 finishes, 60 HP rolls into Ship #2
     const overshoot = createCheckpointGame(4, 'AE-SY-OVER', start);
     setDropPodsEnabled(overshoot, false);
     for (const p of overshoot.planets) setSpaceElevatorEnabled(overshoot, false, p.id);
     overshoot.solarStation.buildings.solar_satellites = 10; // keep 100% power
     overshoot.solarStation.buildings.shipyard = 7; // 140 MW draw vs 260 MW supply
-    assert.equal(queueShipBuild(overshoot, 'colony_ship', start).status, 'started');
-    assert.equal(queueShipBuild(overshoot, 'colony_ship', start).status, 'queued');
+    overshoot.solarStation.resources = {
+      ferrite: cost.ferrite * 10,
+      silicates: cost.silicates * 10,
+      volatiles: cost.volatiles * 10
+    };
+    for (let i = 0; i < 7; i++) queueShipBuild(overshoot, 'colony_ship', start);
     const rOver = tick(overshoot, 18 * 5, start + 90_000);
     assert.equal(rOver.completedShips.length, 1);
+    assert.equal(overshoot.solarStation.ships.colony_ship, 1);
+    assert.ok(overshoot.solarStation.activeShipBuild);
+    approxEqual(overshoot.solarStation.activeShipBuild.hullPoints, 60, 1e-6);
+
+    // 7 Colony Ships (8,400 HP total) at 70 HP/tick finish in exact 120 ticks with zero wasted HP
+    const rRest = tick(overshoot, (120 - 18) * 5, start + 600_000);
+    assert.equal(rRest.completedShips.length, 6);
+    assert.equal(overshoot.solarStation.ships.colony_ship, 7);
     assert.equal(overshoot.solarStation.activeShipBuild, null);
-    assert.equal(overshoot.solarStation.shipQueue.length, 1);
-    tick(overshoot, 5, start + 95_000);
-    approxEqual(overshoot.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
+    assert.equal(overshoot.solarStation.shipQueue.length, 0);
+
+    // Multi-ship single-tick swarm rollover: Shipyard Lv 300 -> 3,000 HP/5s completes 2 Colony Ships and leaves #3 at 600 HP
+    const swarm = createCheckpointGame(4, 'AE-SY-SWARM', start);
+    setDropPodsEnabled(swarm, false);
+    for (const p of swarm.planets) setSpaceElevatorEnabled(swarm, false, p.id);
+    swarm.solarStation.buildings.solar_satellites = 250; // 6,260 MW supply > 6,000 MW demand
+    swarm.solarStation.buildings.shipyard = 300;
+    swarm.solarStation.resources = {
+      ferrite: cost.ferrite * 5,
+      silicates: cost.silicates * 5,
+      volatiles: cost.volatiles * 5
+    };
+    for (let i = 0; i < 3; i++) queueShipBuild(swarm, 'colony_ship', start);
+    const rSwarm = tick(swarm, 5, start + 5000);
+    assert.equal(rSwarm.completedShips.length, 2);
+    assert.equal(swarm.solarStation.ships.colony_ship, 2);
+    assert.ok(swarm.solarStation.activeShipBuild);
+    approxEqual(swarm.solarStation.activeShipBuild.hullPoints, 600, 1e-6);
+    assert.equal(swarm.solarStation.shipQueue.length, 0);
+
+    // Discard leftover HP when queue is empty OR next queued ship is unaffordable (no banked HP)
+    const blocked = createCheckpointGame(4, 'AE-SY-BLOCKED', start);
+    setDropPodsEnabled(blocked, false);
+    for (const p of blocked.planets) setSpaceElevatorEnabled(blocked, false, p.id);
+    blocked.solarStation.buildings.solar_satellites = 10;
+    blocked.solarStation.buildings.shipyard = 7;
+    blocked.solarStation.resources = {
+      ferrite: cost.ferrite + 100,
+      silicates: cost.silicates + 100,
+      volatiles: cost.volatiles + 100
+    };
+    assert.equal(queueShipBuild(blocked, 'colony_ship', start).status, 'started');
+    assert.equal(queueShipBuild(blocked, 'colony_ship', start).status, 'queued');
+    const rBlocked = tick(blocked, 18 * 5, start + 90_000);
+    assert.equal(rBlocked.completedShips.length, 1);
+    assert.equal(blocked.solarStation.activeShipBuild, null);
+    assert.deepEqual(blocked.solarStation.shipQueue, ['colony_ship']);
+    assert.deepEqual(blocked.solarStation.resources, { ferrite: 100, silicates: 100, volatiles: 100 });
+    // Later funding starts ship #2 with only that tick's 70 HP (no leftover 60 HP banked)
+    blocked.solarStation.resources = { ...cost };
+    tick(blocked, 5, start + 95_000);
+    approxEqual(blocked.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
+
+    // Empty-queue leftover discard
+    const emptyTail = createCheckpointGame(4, 'AE-SY-EMPTY', start);
+    setDropPodsEnabled(emptyTail, false);
+    for (const p of emptyTail.planets) setSpaceElevatorEnabled(emptyTail, false, p.id);
+    emptyTail.solarStation.buildings.solar_satellites = 10;
+    emptyTail.solarStation.buildings.shipyard = 7;
+    queueShipBuild(emptyTail, 'colony_ship', start);
+    const rEmpty = tick(emptyTail, 18 * 5, start + 90_000);
+    assert.equal(rEmpty.completedShips.length, 1);
+    assert.equal(emptyTail.solarStation.activeShipBuild, null);
+    emptyTail.solarStation.resources = { ...cost };
+    queueShipBuild(emptyTail, 'colony_ship', start + 90_000);
+    tick(emptyTail, 5, start + 95_000);
+    approxEqual(emptyTail.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
 
     // Proportional brownout throttling: supply 35 MW, demand 15 + 40 = 55 MW -> eff = 35/55
     const brown = createCheckpointGame(4, 'AE-SY-BROWN', start);

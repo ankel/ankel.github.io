@@ -2430,40 +2430,49 @@
           dropCyclesExecuted += 1;
         }
 
-        // Phase 5: Shipyard Slipway Assembly (discrete completion; deferred-cost queue start on idle ticks)
+        // Phase 5: Shipyard Slipway Assembly (rolls excess hull points into queued ships; discards leftovers when idle/blocked)
         const shipyardLevel = station.buildings.shipyard || 0;
         if (station.unlocked && shipyardLevel >= 1) {
-          const hpGain = getShipyardHullPointsPerTick(state);
-          if (station.activeShipBuild) {
-            const active = station.activeShipBuild;
-            const def = SHIP_DEFS[active.shipId];
-            const targetHp = def ? def.hullPoints : active.totalHullPoints;
-            active.hullPoints += hpGain;
-            if (active.hullPoints >= targetHp - 1e-9) {
-              if (def) {
-                station.ships[def.id] = Math.floor(finiteNonNeg(station.ships[def.id], 0)) + 1;
-                completedShips.push({ id: def.id, count: station.ships[def.id] });
-              }
-              station.activeShipBuild = null;
-              // Leftover hull points discarded; never start/advance next queued ship on same tick.
-            }
-          } else if (station.shipQueue.length > 0) {
-            const nextId = station.shipQueue[0];
-            const def = SHIP_DEFS[nextId];
-            if (!def) {
-              station.shipQueue.shift();
-            } else if (canAfford(station, def.cost)) {
-              spendResources(station.resources, def.cost);
-              station.shipQueue.shift();
-              if (hpGain >= def.hullPoints - 1e-9) {
-                station.ships[def.id] = Math.floor(finiteNonNeg(station.ships[def.id], 0)) + 1;
-                completedShips.push({ id: def.id, count: station.ships[def.id] });
-              } else {
+          let remHp = getShipyardHullPointsPerTick(state);
+          if (remHp > 1e-9) {
+            let guard = 0;
+            const maxSteps = MAX_SHIP_QUEUE_LENGTH + 2;
+            while (guard++ < maxSteps) {
+              if (!station.activeShipBuild) {
+                while (station.shipQueue.length > 0 && !SHIP_DEFS[station.shipQueue[0]]) {
+                  station.shipQueue.shift();
+                }
+                if (station.shipQueue.length === 0) break;
+                const nextDef = SHIP_DEFS[station.shipQueue[0]];
+                if (!canAfford(station, nextDef.cost)) break;
+                spendResources(station.resources, nextDef.cost);
+                station.shipQueue.shift();
                 station.activeShipBuild = {
-                  shipId: def.id,
-                  hullPoints: hpGain,
-                  totalHullPoints: def.hullPoints
+                  shipId: nextDef.id,
+                  hullPoints: 0,
+                  totalHullPoints: nextDef.hullPoints
                 };
+              }
+
+              if (remHp <= 1e-9) break;
+
+              const active = station.activeShipBuild;
+              const def = SHIP_DEFS[active.shipId];
+              const targetHp = def ? def.hullPoints : active.totalHullPoints;
+              const needed = Math.max(0, targetHp - active.hullPoints);
+
+              if (remHp + 1e-9 >= needed) {
+                remHp = Math.max(0, remHp - needed);
+                if (def) {
+                  station.ships[def.id] = Math.floor(finiteNonNeg(station.ships[def.id], 0)) + 1;
+                  completedShips.push({ id: def.id, count: station.ships[def.id] });
+                }
+                station.activeShipBuild = null;
+                // Continue loop to roll excess HP (or promote next affordable queued ship at 0 HP).
+              } else {
+                active.hullPoints += remHp;
+                remHp = 0;
+                break;
               }
             }
           }
