@@ -19,6 +19,8 @@ Power is available on **every planet across all 4 tiers**. It is modeled as **re
 | **Tier 4** | Dyson / Core Worlds | **Antimatter**, **Neutronium**, **Dark Matter** | Megastructures, galaxy-wide logistics cores, endgame victory projects |
 
 > **Design Note**: Efficiency upgrades are intentionally deferred to **Tier-2 planets** so Milestone 1 stays crisp and focused on expansion, power balancing, and unlocking the Tier-1 resource chain.
+>
+> **Base Production Rate Rule**: Resource tiers may differ in base production rate, while **all resources within the same tier share the same base rate** (Tier 1: `3 / 5s` across `Ferrite`, `Silicates`, and `Volatiles`). Demand differences within a tier come from recipes rather than extraction speed (for example, terrestrial structures are Ferrite-heavy, while spacecraft consume more Volatiles and less Ferrite).
 
 ## Solar System & Resource Multiplier Rolling
 
