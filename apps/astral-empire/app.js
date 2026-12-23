@@ -35,6 +35,7 @@
     solar_satellites: 'assets/art/solar_satellites.jpg',
     orbital_storage: 'assets/art/orbital_storage.jpg',
     orbital_drop_pods: 'assets/art/orbital_drop_pods.jpg',
+    shipyard: 'assets/art/shipyard.jpg',
     colony_ship: 'assets/art/colony_ship.jpg',
     colonize_shuttle: 'assets/art/colonize_shuttle.jpg'
   };
@@ -67,6 +68,14 @@
     brownout: { label: 'Paused — brownout', cls: 'is-warning' },
     ready: { label: 'Ready — next tick', cls: 'is-lifting' },
     charging: { label: 'Charging', cls: 'is-charging' }
+  };
+
+  const SHIPYARD_STATUS_META = {
+    not_built: { label: 'Not Built', cls: 'is-idle' },
+    idle: { label: 'Idle', cls: 'is-idle' },
+    assembling: { label: 'Assembling', cls: 'is-charging' },
+    assembling_brownout: { label: 'Assembling — brownout', cls: 'is-warning' },
+    waiting_resources: { label: 'Waiting for resources', cls: 'is-warning' }
   };
 
   const dom = {
@@ -131,12 +140,15 @@
     orbRateVolatiles: document.getElementById('orbRateVolatiles'),
     subtabStation: document.getElementById('subtab-station'),
     subtabLogistics: document.getElementById('subtab-logistics'),
+    subtabShipyard: document.getElementById('subtab-shipyard'),
     subtabFleet: document.getElementById('subtab-fleet'),
     solarSubpanelStation: document.getElementById('solarSubpanelStation'),
     solarSubpanelLogistics: document.getElementById('solarSubpanelLogistics'),
+    solarSubpanelShipyard: document.getElementById('solarSubpanelShipyard'),
     solarSubpanelFleet: document.getElementById('solarSubpanelFleet'),
     stationBuildingsList: document.getElementById('stationBuildingsList'),
     solarLogisticsContent: document.getElementById('solarLogisticsContent'),
+    solarShipyardContent: document.getElementById('solarShipyardContent'),
     solarFleetContent: document.getElementById('solarFleetContent'),
 
     saveStatus: document.getElementById('saveStatus'),
@@ -183,6 +195,10 @@
   let lastLogisticsIdSetSig = '';
   let lastDropHeaderMode = '';
   let lastPriorityOrderSig = '';
+  let shipyardSlipwayEls = null;
+  let shipyardBlueprintListEl = null;
+  let shipyardBlueprintEls = {};
+  let lastShipQueueSig = '';
   let lastFleetSig = '';
   let lastPlanetSelectorSig = '';
   let lastSurveySig = '';
@@ -1277,6 +1293,19 @@
 
     solarMarquee.sync();
 
+    const shipyardUnlocked = orbitalDerived.shipyardLevel >= 1;
+    if (dom.subtabShipyard) {
+      dom.subtabShipyard.disabled = !shipyardUnlocked;
+      dom.subtabShipyard.textContent = shipyardUnlocked ? 'Shipyard' : 'Shipyard 🔒';
+      dom.subtabShipyard.classList.toggle('interactive-scale', shipyardUnlocked);
+      dom.subtabShipyard.title = shipyardUnlocked
+        ? 'Assemble ships from Orbital Storage'
+        : 'Unlocks after building a 2nd Space Elevator → Orbital Shipyard → Shipyard Lv 1';
+      if (!shipyardUnlocked && activeSolarSubtab === 'shipyard') {
+        selectSolarSubtab('station');
+      }
+    }
+
     for (const id of Engine.STATION_BUILDING_ORDER) {
       const def = Engine.STATION_BUILDING_DEFS[id];
       const refs = stationBuildingEls[id];
@@ -1319,6 +1348,15 @@
         } else {
           refs.primaryValue.textContent = `${fmt(Engine.getDropPodBudget(1))} gross / ${Engine.DROP_CYCLE_SECONDS}s at Lv 1 (5% pod loss)`;
         }
+      } else if (id === 'shipyard') {
+        refs.primaryLabel.textContent = 'Assembly:';
+        if (level >= 1) {
+          const nextHp = Engine.SHIPYARD_HULL_POINTS_PER_TICK * (level + 1);
+          const brownoutNote = orbitalDerived.isBrownout ? ' (brownout)' : '';
+          refs.primaryValue.textContent = `${fmtRate(orbitalDerived.shipyardHpPerTick)} HP/5s${brownoutNote} (next: ${fmt(nextHp)} HP/5s)`;
+        } else {
+          refs.primaryValue.textContent = `${Engine.SHIPYARD_HULL_POINTS_PER_TICK} HP/5s at Lv 1 (constant 20 MW/Lv)`;
+        }
       }
 
       if (def.powerDrawPerLevel > 0 && refs.powerWrap && refs.powerValue) {
@@ -1354,14 +1392,347 @@
     }
 
     updateLogisticsPanel(orbitalDerived);
+    updateShipyardPanel(orbitalDerived);
     updateFleetPanel();
+  }
+
+  function handleQueueShipBuild(shipId) {
+    const now = Date.now();
+    flushPendingTick(now);
+    const res = Engine.queueShipBuild(state, shipId, now, isUnlockAll);
+    if (!res.ok) {
+      if (res.reason === 'queue_full') {
+        showToast(`Shipyard queue is full (${Engine.MAX_SHIP_QUEUE_LENGTH}/${Engine.MAX_SHIP_QUEUE_LENGTH}).`);
+      }
+      return;
+    }
+    const def = Engine.SHIP_DEFS[shipId];
+    const name = def ? def.name : shipId;
+    if (res.status === 'started') {
+      showToast(`Started assembling ${name}`);
+    } else if (res.status === 'waiting_resources') {
+      showToast(`Queued ${name} — awaiting Orbital Storage resources`);
+    } else {
+      showToast(`Queued ${name} (#${res.queueLength} in queue)`);
+    }
+    updateUI();
+    saveState();
+  }
+
+  function handleCancelQueuedShip(queueIndex) {
+    const now = Date.now();
+    flushPendingTick(now);
+    const shipId = state.solarStation && Array.isArray(state.solarStation.shipQueue)
+      ? state.solarStation.shipQueue[queueIndex]
+      : null;
+    if (!Engine.cancelQueuedShip(state, queueIndex)) return;
+    const def = Engine.SHIP_DEFS[shipId];
+    showToast(`Cancelled queued ${def ? def.name : 'ship'} order`);
+    updateUI();
+    saveState();
+  }
+
+  function ensureShipyardShell() {
+    if (!dom.solarShipyardContent || (shipyardSlipwayEls && shipyardBlueprintListEl)) return;
+    dom.solarShipyardContent.innerHTML = '';
+
+    const card = document.createElement('section');
+    card.className = 'slipway-card is-idle';
+    card.setAttribute('aria-label', 'Shipyard slipway and queue');
+
+    const top = document.createElement('div');
+    top.className = 'drop-cycle-top';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'drop-cycle-title-row';
+    const title = document.createElement('h2');
+    title.className = 'drop-cycle-title';
+    title.textContent = 'Shipyard Slipway';
+    const levelPill = document.createElement('span');
+    levelPill.className = 'level-pill';
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'lift-status-badge is-idle';
+    titleRow.append(title, levelPill, statusBadge);
+
+    const queueCountPill = document.createElement('span');
+    queueCountPill.className = 'level-pill';
+    top.append(titleRow, queueCountPill);
+
+    const progWrap = document.createElement('div');
+    progWrap.className = 'drop-cycle-progress-wrap';
+    const progMeta = document.createElement('div');
+    progMeta.className = 'drop-cycle-progress-meta';
+    const progLabel = document.createElement('label');
+    progLabel.htmlFor = 'shipyardProgress';
+    progLabel.textContent = 'Active Assembly';
+    const progText = document.createElement('span');
+    progMeta.append(progLabel, progText);
+
+    const progress = document.createElement('progress');
+    progress.id = 'shipyardProgress';
+    progress.className = 'drop-cycle-progress';
+    progress.max = 1200;
+    progress.value = 0;
+    progWrap.append(progMeta, progress);
+
+    const waitingBox = document.createElement('div');
+    waitingBox.className = 'slipway-waiting';
+    waitingBox.hidden = true;
+    const waitingText = document.createElement('span');
+    const waitingCostList = document.createElement('div');
+    waitingCostList.className = 'cost-list';
+    waitingBox.append(waitingText, waitingCostList);
+
+    const idleHint = document.createElement('div');
+    idleHint.className = 'drop-cycle-meta';
+
+    const queueSection = document.createElement('div');
+    queueSection.className = 'ship-queue-section';
+    const queueHeader = document.createElement('div');
+    queueHeader.className = 'ship-queue-header';
+    const queueTitle = document.createElement('span');
+    queueTitle.className = 'ship-queue-title';
+    queueTitle.textContent = 'Queued Orders';
+    const queueHint = document.createElement('span');
+    queueHint.textContent = 'Cost is deducted when a ship enters assembly';
+    queueHeader.append(queueTitle, queueHint);
+
+    const queueList = document.createElement('div');
+    queueList.className = 'ship-queue-list';
+    queueSection.append(queueHeader, queueList);
+
+    card.append(top, progWrap, waitingBox, idleHint, queueSection);
+
+    const bpHeader = document.createElement('div');
+    bpHeader.className = 'logistics-section-header';
+    const bpTitle = document.createElement('h2');
+    bpTitle.className = 'logistics-section-title';
+    bpTitle.textContent = 'Ship Blueprints';
+    bpHeader.appendChild(bpTitle);
+
+    shipyardBlueprintListEl = document.createElement('div');
+    shipyardBlueprintListEl.className = 'buildings-list';
+    shipyardBlueprintEls = {};
+
+    for (const shipId of Engine.SHIP_ORDER) {
+      const def = Engine.SHIP_DEFS[shipId];
+      if (!def) continue;
+      const artPath = ART_PATHS[shipId] || null;
+      const row = document.createElement('article');
+      row.className = 'building-row';
+      row.dataset.shipBlueprintId = shipId;
+
+      if (artPath) {
+        const thumb = document.createElement('button');
+        thumb.type = 'button';
+        thumb.className = 'building-thumb';
+        thumb.setAttribute('aria-label', `View full-size ${def.name} artwork`);
+        const img = document.createElement('img');
+        img.src = artPath;
+        img.alt = `${def.name} concept illustration`;
+        img.loading = 'lazy';
+        thumb.appendChild(img);
+        thumb.addEventListener('click', () => openArtPreview(artPath, def.name));
+        row.appendChild(thumb);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'building-info';
+
+      const titleRowBp = document.createElement('div');
+      titleRowBp.className = 'building-title-row';
+      const titleBp = document.createElement('h2');
+      titleBp.className = 'building-name';
+      titleBp.textContent = def.name;
+      const rolePill = document.createElement('span');
+      rolePill.className = 'level-pill';
+      rolePill.textContent = def.role;
+      const dockedPill = document.createElement('span');
+      dockedPill.className = 'yield-badge';
+      dockedPill.textContent = 'Docked: 0';
+      titleRowBp.append(titleBp, rolePill, dockedPill);
+
+      const desc = document.createElement('p');
+      desc.className = 'building-desc';
+      desc.textContent = def.shortDesc;
+
+      const statsInline = document.createElement('div');
+      statsInline.className = 'building-stats-inline';
+      const hpWrap = document.createElement('span');
+      hpWrap.className = 'stat-inline';
+      const hpLabel = document.createElement('span');
+      hpLabel.className = 'stat-label';
+      hpLabel.textContent = 'Hull Points:';
+      const hpVal = document.createElement('span');
+      hpVal.className = 'stat-value';
+      hpVal.textContent = `${fmt(def.hullPoints)} HP`;
+      hpWrap.append(hpLabel, hpVal);
+
+      const etaWrap = document.createElement('span');
+      etaWrap.className = 'stat-inline';
+      const etaLabel = document.createElement('span');
+      etaLabel.className = 'stat-label';
+      etaLabel.textContent = 'Est. Time:';
+      const etaVal = document.createElement('span');
+      etaVal.className = 'stat-value';
+      etaWrap.append(etaLabel, etaVal);
+
+      statsInline.append(hpWrap, etaWrap);
+      info.append(titleRowBp, desc, statsInline);
+
+      const actionCol = document.createElement('div');
+      actionCol.className = 'building-action-col';
+      const costList = document.createElement('div');
+      costList.className = 'cost-list';
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'btn btn-primary interactive-scale';
+      actionBtn.addEventListener('click', () => handleQueueShipBuild(shipId));
+      actionCol.append(costList, actionBtn);
+
+      row.append(info, actionCol);
+      shipyardBlueprintListEl.appendChild(row);
+      shipyardBlueprintEls[shipId] = { dockedPill, etaVal, costList, actionBtn };
+    }
+
+    dom.solarShipyardContent.append(card, bpHeader, shipyardBlueprintListEl);
+    shipyardSlipwayEls = {
+      card,
+      levelPill,
+      statusBadge,
+      queueCountPill,
+      progWrap,
+      progLabel,
+      progText,
+      progress,
+      waitingBox,
+      waitingText,
+      waitingCostList,
+      idleHint,
+      queueList
+    };
+    lastShipQueueSig = '';
+  }
+
+  function updateShipyardPanel(orbitalDerived) {
+    if (!dom.solarShipyardContent) return;
+    ensureShipyardShell();
+    if (!shipyardSlipwayEls) return;
+
+    const station = state.solarStation;
+    const refs = shipyardSlipwayEls;
+    const active = orbitalDerived.activeShipBuild;
+    const queue = Array.isArray(orbitalDerived.shipQueue) ? orbitalDerived.shipQueue : [];
+    const hpPerTick = orbitalDerived.shipyardHpPerTick;
+    const isBrownout = orbitalDerived.isBrownout;
+    const statusKey = orbitalDerived.shipyardStatus === 'assembling' && isBrownout
+      ? 'assembling_brownout'
+      : orbitalDerived.shipyardStatus;
+    const meta = SHIPYARD_STATUS_META[statusKey] || SHIPYARD_STATUS_META.idle;
+
+    refs.card.className = `slipway-card${statusKey === 'idle' ? ' is-idle' : ''}${isBrownout && active ? ' is-brownout' : ''}${statusKey === 'waiting_resources' ? ' is-waiting' : ''}`;
+    refs.levelPill.textContent = `Lv ${orbitalDerived.shipyardLevel}`;
+    refs.statusBadge.textContent = meta.label;
+    refs.statusBadge.className = `lift-status-badge ${meta.cls}`;
+    refs.queueCountPill.textContent = `Queue: ${queue.length} / ${Engine.MAX_SHIP_QUEUE_LENGTH}`;
+
+    if (active) {
+      const def = Engine.SHIP_DEFS[active.shipId];
+      const targetHp = active.totalHullPoints || (def ? def.hullPoints : 1);
+      const curHp = Math.min(targetHp, Math.max(0, active.hullPoints || 0));
+      const remTicks = hpPerTick > 1e-6 ? Math.ceil((targetHp - curHp) / hpPerTick) : Infinity;
+      const etaText = Number.isFinite(remTicks)
+        ? `ETA ~${fmtDuration(remTicks * Engine.TICK_INTERVAL_SECONDS)}`
+        : 'Stalled (0 MW)';
+      refs.progWrap.hidden = false;
+      refs.waitingBox.hidden = true;
+      refs.progLabel.textContent = def ? def.name : active.shipId;
+      refs.progText.textContent = `${fmt(curHp)} / ${fmt(targetHp)} HP • ${etaText}`;
+      refs.progress.max = targetHp;
+      refs.progress.value = curHp;
+      refs.progress.className = `drop-cycle-progress${isBrownout ? ' is-brownout' : ''}`;
+      refs.idleHint.hidden = false;
+      refs.idleHint.textContent = `Rate: ${fmtRate(hpPerTick)} HP/5s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant${isBrownout ? ' • Brownout reduces assembly speed proportionally' : ''}`;
+    } else if (queue.length > 0) {
+      const headId = queue[0];
+      const def = Engine.SHIP_DEFS[headId];
+      refs.progWrap.hidden = true;
+      refs.waitingBox.hidden = false;
+      refs.waitingText.textContent = `Next: ${def ? def.name : headId} — waiting for Orbital Storage (retries every 5s tick)`;
+      renderCostChips(refs.waitingCostList, def ? def.cost : null, station.resources);
+      refs.idleHint.hidden = false;
+      refs.idleHint.textContent = `Rate: ${fmtRate(hpPerTick)} HP/5s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant (no refund needed on cancel)`;
+    } else {
+      refs.progWrap.hidden = true;
+      refs.waitingBox.hidden = true;
+      refs.idleHint.hidden = false;
+      refs.idleHint.textContent = `Slipway idle — select a blueprint below to start or queue assembly. Rate: ${fmtRate(hpPerTick)} HP/5s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant.`;
+    }
+
+    const waitingHead = !active && queue.length > 0;
+    const queueSig = `${waitingHead ? 1 : 0}:${queue.join('|')}`;
+    if (queueSig !== lastShipQueueSig) {
+      lastShipQueueSig = queueSig;
+      refs.queueList.innerHTML = '';
+      if (queue.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'ship-queue-empty';
+        empty.textContent = 'No orders queued.';
+        refs.queueList.appendChild(empty);
+      } else {
+        queue.forEach((shipId, idx) => {
+          const def = Engine.SHIP_DEFS[shipId];
+          const pill = document.createElement('span');
+          pill.className = `ship-queue-pill${waitingHead && idx === 0 ? ' is-head' : ''}`;
+          const label = document.createElement('span');
+          label.textContent = `#${idx + 1} ${def ? def.name : shipId}`;
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'ship-queue-cancel interactive-scale';
+          cancelBtn.textContent = '×';
+          cancelBtn.setAttribute('aria-label', `Cancel queued ${def ? def.name : shipId} order #${idx + 1}`);
+          cancelBtn.title = 'Remove from queue (no resources were deducted)';
+          cancelBtn.addEventListener('click', () => handleCancelQueuedShip(idx));
+          pill.append(label, cancelBtn);
+          refs.queueList.appendChild(pill);
+        });
+      }
+    }
+
+    for (const shipId of Engine.SHIP_ORDER) {
+      const def = Engine.SHIP_DEFS[shipId];
+      const bp = shipyardBlueprintEls[shipId];
+      if (!def || !bp) continue;
+      const docked = Math.floor((station.ships && station.ships[shipId]) || 0);
+      bp.dockedPill.textContent = `Docked: ${docked}`;
+      const ticksNeeded = hpPerTick > 1e-6 ? Math.ceil(def.hullPoints / hpPerTick) : Infinity;
+      bp.etaVal.textContent = Number.isFinite(ticksNeeded)
+        ? `${fmtDuration(ticksNeeded * Engine.TICK_INTERVAL_SECONDS)}${isBrownout ? ' (brownout)' : ''}`
+        : 'Stalled';
+      renderCostChips(bp.costList, def.cost, station.resources);
+      const check = Engine.canQueueShipBuild(state, shipId, isUnlockAll);
+      bp.actionBtn.disabled = !check.ok;
+      if (!check.ok && check.reason === 'queue_full') {
+        bp.actionBtn.textContent = `Queue Full (${Engine.MAX_SHIP_QUEUE_LENGTH})`;
+        bp.actionBtn.title = 'Maximum slipway queue reached';
+      } else if (check.willStartImmediately) {
+        bp.actionBtn.textContent = 'Build +1';
+        bp.actionBtn.title = 'Deducts flat cost from Orbital Storage and starts immediately';
+      } else if (check.reason === 'waiting_resources') {
+        bp.actionBtn.textContent = 'Queue +1';
+        bp.actionBtn.title = 'Queues without deducting cost — starts automatically once Orbital Storage can afford it';
+      } else {
+        bp.actionBtn.textContent = 'Queue +1';
+        bp.actionBtn.title = 'Appends to queue — cost is deducted only when assembly begins';
+      }
+    }
   }
 
   function updateFleetPanel() {
     if (!dom.solarFleetContent) return;
     const fleet = Engine.getOrbitalFleetList(state);
     const uncolonized = Engine.getUncolonizedPlanets(state, 0);
-    const sig = `${fleet.map((s) => s.uid).join('|')}@${uncolonized.length}`;
+    const shipyardBuilt = ((state.solarStation && state.solarStation.buildings && state.solarStation.buildings.shipyard) || 0) >= 1;
+    const sig = `${fleet.map((s) => s.uid).join('|')}@${uncolonized.length}@${shipyardBuilt ? 1 : 0}`;
     if (sig === lastFleetSig) return;
     lastFleetSig = sig;
     dom.solarFleetContent.innerHTML = '';
@@ -1369,7 +1740,9 @@
     if (fleet.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'tech-hint-box';
-      empty.textContent = 'No ships docked in high orbit. Build a 2nd Space Elevator on a colony to unlock the Orbital Shipyard.';
+      empty.textContent = shipyardBuilt
+        ? 'No ships docked in high orbit. Queue a Colony Ship on the Shipyard sub-tab.'
+        : 'No ships docked in high orbit. Build a 2nd Space Elevator on a colony to unlock the Orbital Shipyard.';
       dom.solarFleetContent.appendChild(empty);
       return;
     }
@@ -1506,10 +1879,13 @@
     const dockedColonyShips = Math.floor(
       (state.solarStation && state.solarStation.ships && state.solarStation.ships.colony_ship) || 0
     );
+    const shipyardBuilt = ((state.solarStation && state.solarStation.buildings && state.solarStation.buildings.shipyard) || 0) >= 1;
     const canColonize = Engine.canColonizePlanet(state, planetDef.id);
     dom.colonizeShipStatus.textContent = dockedColonyShips > 0
       ? `Docked Colony Ships: ${dockedColonyShips} — deploys a Colony Lander with ${Engine.COLONY_STARTER_FERRITE} Fer.`
-      : 'No Colony Ship docked — build a 2nd Space Elevator to unlock Orbital Shipyard.';
+      : (shipyardBuilt
+        ? 'No Colony Ship docked — assemble one on Solar Station → Shipyard.'
+        : 'No Colony Ship docked — build a 2nd Space Elevator to unlock Orbital Shipyard.');
     dom.colonizePlanetBtn.disabled = !canColonize;
     dom.colonizePlanetBtn.textContent = `Colonize ${planetDef.name}`;
   }
@@ -2224,6 +2600,14 @@
     return best;
   }
 
+  function countPlanetsWithBuilding(buildingId, minLevel) {
+    let count = 0;
+    for (const p of state.planets) {
+      if ((p.buildings[buildingId] || 0) >= minLevel) count++;
+    }
+    return count;
+  }
+
   function renderTechPanel() {
     const hadFocusInside = dom.techPanelContent.contains(document.activeElement);
     const activeNode = hadFocusInside && document.activeElement && document.activeElement.closest
@@ -2271,9 +2655,16 @@
       const prereq = document.createElement('span');
       if (def.requiresBuilding) {
         const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
-        const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
-        prereq.className = `tech-prereq${currentLv >= def.requiresBuilding.level ? ' is-met' : ''}`;
-        prereq.textContent = `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} (best: Lv ${currentLv})`;
+        const reqCount = def.requiresBuilding.count || 1;
+        if (reqCount > 1) {
+          const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
+          prereq.className = `tech-prereq${curCount >= reqCount ? ' is-met' : ''}`;
+          prereq.textContent = `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount})`;
+        } else {
+          const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
+          prereq.className = `tech-prereq${currentLv >= def.requiresBuilding.level ? ' is-met' : ''}`;
+          prereq.textContent = `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} (best: Lv ${currentLv})`;
+        }
       } else if (def.requiresPlanets) {
         const count = state.planets.length;
         prereq.className = `tech-prereq${count >= def.requiresPlanets ? ' is-met' : ''}`;
@@ -2363,8 +2754,14 @@
       hint.className = 'tech-hint-box';
       if (techReqMet && def.requiresBuilding) {
         const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
-        const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
-        hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${def.requiresBuilding.level} (best: Lv ${currentLv}) to unlock the next technology.`;
+        const reqCount = def.requiresBuilding.count || 1;
+        if (reqCount > 1) {
+          const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
+          hint.textContent = `Build ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount}) to unlock the next technology.`;
+        } else {
+          const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
+          hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${def.requiresBuilding.level} (best: Lv ${currentLv}) to unlock the next technology.`;
+        }
       } else if (techReqMet && def.requiresPlanets) {
         hint.textContent = def.requiresPlanets === 2
           ? 'Colonize a 2nd planet to unlock the next technology.'
@@ -2478,6 +2875,13 @@
         showToast(needsPower
           ? `${prefix}Space Elevator built — raise grid to 100% and enable ON!`
           : `${prefix}Space Elevator online — Solar Station unlocked!`);
+        shouldRenderTech = true;
+      } else if (b.id === 'space_elevator' && b.level === 1) {
+        const elevatorCount = state.planets.filter((p) => (p.buildings.space_elevator || 0) >= 1).length;
+        showToast(elevatorCount >= 2 && !state.tech.orbital_shipyard && state.tech.orbital_drop_pods
+          ? `${prefix}2nd Space Elevator built — Orbital Shipyard research available!`
+          : `${prefix}Space Elevator reached Lv 1!`);
+        shouldRenderTech = true;
       } else if (b.id === 'ferrite_miner' && b.level === 3) {
         showToast(`${prefix}New Technology Tree research available!`);
         shouldRenderTech = true;
@@ -2491,9 +2895,18 @@
       const def = Engine.STATION_BUILDING_DEFS[sb.id];
       if (sb.id === 'orbital_drop_pods' && sb.level === 1 && Engine.getStationPowerState(state).isBrownout) {
         showToast('Orbital Drop Pods built — build Solar Satellites or pause drops to clear brownout!');
+      } else if (sb.id === 'shipyard' && sb.level === 1) {
+        showToast(Engine.getStationPowerState(state).isBrownout
+          ? 'Shipyard online (brownout) — build Solar Satellites or pause drops for full assembly speed!'
+          : 'Shipyard online — Shipyard sub-tab unlocked!');
       } else {
         showToast(`${def ? def.name : sb.id} reached Lv ${sb.level}!`);
       }
+    }
+
+    for (const s of result.completedShips || []) {
+      const def = Engine.SHIP_DEFS[s.id];
+      showToast(`${def ? def.name : s.id} #${s.count} docked in Orbital Fleet!`);
     }
 
     for (const t of result.completedTechs) {
@@ -2515,7 +2928,8 @@
     if (
       result.completedBuildings.length > 0 ||
       result.completedTechs.length > 0 ||
-      (result.completedStationBuildings && result.completedStationBuildings.length > 0)
+      (result.completedStationBuildings && result.completedStationBuildings.length > 0) ||
+      (result.completedShips && result.completedShips.length > 0)
     ) {
       saveState();
     }
@@ -2564,6 +2978,18 @@
       });
       lines.push(`<div>Completed Station Builds: <strong>${names.join(', ')}</strong></div>`);
     }
+    if (report.completedShips && report.completedShips.length > 0) {
+      const counts = new Map();
+      for (const s of report.completedShips) {
+        counts.set(s.id, (counts.get(s.id) || 0) + 1);
+      }
+      const names = Array.from(counts.entries()).map(([id, n]) => {
+        const def = Engine.SHIP_DEFS[id];
+        const name = def ? def.name : id;
+        return n > 1 ? `${n}× ${name}` : name;
+      });
+      lines.push(`<div>Completed Ships: <strong>${names.join(', ')}</strong></div>`);
+    }
     if (report.completedTechs && report.completedTechs.length > 0) {
       const names = report.completedTechs.map((t) => {
         const def = Engine.TECH_DEFS[t.id];
@@ -2584,12 +3010,17 @@
     activeSolarSubtab = subtab;
     const isStation = subtab === 'station';
     const isLogistics = subtab === 'logistics';
+    const isShipyard = subtab === 'shipyard';
     const isFleet = subtab === 'fleet';
 
     dom.subtabStation.classList.toggle('is-active', isStation);
     dom.subtabStation.setAttribute('aria-pressed', isStation ? 'true' : 'false');
     dom.subtabLogistics.classList.toggle('is-active', isLogistics);
     dom.subtabLogistics.setAttribute('aria-pressed', isLogistics ? 'true' : 'false');
+    if (dom.subtabShipyard) {
+      dom.subtabShipyard.classList.toggle('is-active', isShipyard);
+      dom.subtabShipyard.setAttribute('aria-pressed', isShipyard ? 'true' : 'false');
+    }
     if (dom.subtabFleet) {
       dom.subtabFleet.classList.toggle('is-active', isFleet);
       dom.subtabFleet.setAttribute('aria-pressed', isFleet ? 'true' : 'false');
@@ -2597,6 +3028,7 @@
 
     dom.solarSubpanelStation.hidden = !isStation;
     dom.solarSubpanelLogistics.hidden = !isLogistics;
+    if (dom.solarSubpanelShipyard) dom.solarSubpanelShipyard.hidden = !isShipyard;
     if (dom.solarSubpanelFleet) dom.solarSubpanelFleet.hidden = !isFleet;
     requestAnimationFrame(() => solarMarquee.sync());
   }
@@ -2651,6 +3083,11 @@
 
     dom.subtabStation.addEventListener('click', () => selectSolarSubtab('station'));
     dom.subtabLogistics.addEventListener('click', () => selectSolarSubtab('logistics'));
+    if (dom.subtabShipyard) {
+      dom.subtabShipyard.addEventListener('click', () => {
+        if (!dom.subtabShipyard.disabled) selectSolarSubtab('shipyard');
+      });
+    }
     if (dom.subtabFleet) {
       dom.subtabFleet.addEventListener('click', () => selectSolarSubtab('fleet'));
     }
@@ -2675,6 +3112,10 @@
     prioritySectionHeaderEl = null;
     priorityLiveEl = null;
     logisticsEls = {};
+    shipyardSlipwayEls = null;
+    shipyardBlueprintListEl = null;
+    shipyardBlueprintEls = {};
+    lastShipQueueSig = '';
     lastFleetSig = '';
     lastPlanetSelectorSig = '';
     lastSurveySig = '';

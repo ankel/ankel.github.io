@@ -2030,6 +2030,123 @@ html.is-reordering-drag * {
   color: var(--warning);
 }
 
+/* Shipyard Slipway & Queue */
+.slipway-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-panel);
+  background: var(--card-glass-bg-elevated);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+}
+
+.slipway-card.is-idle {
+  border-color: var(--card-glass-border);
+}
+
+.slipway-card.is-brownout,
+.slipway-card.is-waiting {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.slipway-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(120, 53, 15, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  font-size: 0.8rem;
+  color: #fde68a;
+}
+
+.slipway-waiting .cost-list {
+  justify-content: flex-start;
+}
+
+.ship-queue-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.ship-queue-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.ship-queue-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-label);
+}
+
+.ship-queue-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ship-queue-empty {
+  font-size: 0.79rem;
+  color: var(--text-muted);
+}
+
+.ship-queue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ship-queue-pill.is-head {
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fde68a;
+}
+
+.ship-queue-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(30, 41, 59, 0.85);
+  color: var(--text-label);
+  font-size: 0.92rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ship-queue-cancel:hover {
+  background: rgba(127, 29, 29, 0.65);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .app-shell {
@@ -2057,6 +2174,12 @@ html.is-reordering-drag * {
   .subtab-pill,
   .elevator-toggle-btn,
   .drop-filter-chip {
+    min-height: 44px;
+  }
+  .ship-queue-cancel {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
     min-height: 44px;
   }
   .drag-handle {
