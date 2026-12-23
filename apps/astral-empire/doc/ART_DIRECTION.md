@@ -25,6 +25,7 @@ To keep the row-by-row planet screen visually dynamic and readable (especially f
 | :--- | :--- | :--- | :--- |
 | **1** | Solar Satellites | `assets/art/solar_satellites.jpg` | **Bright Orbital Daylight** (deep sunlit space with no planet horizon, 3 massive PV wings beaming a focused power laser) |
 | **2** | Orbital Storage | `assets/art/orbital_storage.jpg` | **Deep Eclipse Night** (planet shadow orbit, warm amber docking bays and cool cyan beacon trusses) |
+| **3** | Orbital Drop Pods | `assets/art/orbital_drop_pods.jpg` | **Bright Orbital Daylight** (planetless deep starry space, crane-free sunlit rotary launch gantry with empty docking bays and an autonomous wheelless ochre zero-G skid-steer utility loader pushing a heat-shielded conical drop pod into a dock) |
 
 ## Orbital Fleet Artwork
 | Ship | File | Lighting |
