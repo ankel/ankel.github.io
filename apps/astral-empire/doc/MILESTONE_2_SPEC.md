@@ -19,7 +19,7 @@ All researched technologies unlock **simultaneously empire-wide** (`state.tech` 
 3. **2nd Planet Colonized (any orbit `b–f/g`, free docked Colony Ship):** Player picks any uncolonized world from the **Planet** tab dropdown (previewing its Power, `Fer`, `Sil`, and `Vol` yields and Lv 1 rates) and clicks **Colonize**. Colonizing the 2nd planet unlocks the **`Orbital Drop Pods`** tech node (free cost, research timer).
 4. **Research `Orbital Drop Pods` → Build `Orbital Drop Pods Lv 1`:** Enables periodic `30s` cargo drops from Orbital Storage down to colonized planets.
 5. **2nd Space Elevator Built (on a 2nd colonized planet):** Bringing a 2nd `Space Elevator Lv 1` online unlocks the **`Orbital Shipyard`** tech node (free cost, research timer).
-6. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (escalating orbital costs; primary sink for orbital `Vol`, plus starter orbital `Vol` sized to help cover the first Shipyard-built Colony Ship) for expanding to the remaining orbits in the system.
+6. **Research `Orbital Shipyard` → Build `Shipyard Lv 1`:** Unlocks the **`Shipyard`** sub-tab to construct additional **Colony Ships** (flat orbital cost — no per-ship cost growth; primary sink for orbital `Vol`, with starter orbital `Vol` covering `50%` of the first Shipyard-built Colony Ship) for expanding to the remaining orbits in the system and eventually deeper-space systems.
 
 ---
 
@@ -56,10 +56,10 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 
 | Building ID | Name | Unlock | Role | Power Draw | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | Exact MW/Lv & cost curve TBD |
+| `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | `+25 MW/Lv`, Curve B `[-1, 4, -3, 1]` |
 | `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + L² + 2L)` per resource |
-| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | Constant MW (TBD) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab |
-| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + L² + 2L)` resources from Orbit every `30s` of powered operation | Constant MW (TBD) + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
+| `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | `20 MW × L` | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab; adds `10 × L` hull points per `5s` tick |
+| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + L² + 2L)` resources from Orbit every `30s` of powered operation | `15 MW × L` + `5%` payload loss (halted on Station brownout) | Inline **`[Pause Drops / Active]`** toggle |
 
 #### Sub-Tab 2: `Logistics`
 - **Drop Cycle Header:**
@@ -71,8 +71,9 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 #### Sub-Tab 3: `Shipyard` *(disabled pill until `shipyard >= 1`)*
 - Disabled pill while `shipyard === 0` showing unlock hint (`2nd Space Elevator` → `Orbital Shipyard` tech → `Shipyard Lv 1`).
 - Once unlocked:
-  1. **Active Slipway Queue** bar at top (current ship build + progress timer).
-  2. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Stats + Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
+  1. **Active Slipway Queue** bar at top (current ship build + hull points progress bar).
+  2. **Ship Blueprint Rows** reusing `.building-row` (`[Art] | Ship Name + Hull Points + Flat Cost | [ Build +1 ]`, starting with **Colony Ship** and leaving clean room for future ship classes).
+- **Hull-Point Assembly Rule:** Each ship blueprint defines a **`hullPoints`** requirement (larger ships require more hull points). Every `5s` economy tick, an active Shipyard adds **`10 × L × stationGridEfficiency`** hull points to the current ship. When accumulated points reach `>= ship.hullPoints`, that single ship completes on that tick and any leftover hull points are discarded — **never completing one ship and starting/advancing the next on the same tick**.
 
 #### Sub-Tab 4: `Orbital Fleet`
 - Always available once the Solar Station is unlocked.
@@ -162,9 +163,11 @@ Tracks a persistent `dropProgressSeconds ∈ [0, 30)` counter that advances **on
 
 ---
 
-## 6. Tier-2 / Tier-3 Cross-Planet Loop (Future Milestones)
+## 6. Tier-2 / Tier-3 Cross-Planet Loop & Deep-Space Expansion (Future Milestones)
 
 Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungsten`, `Rare Earths`, `Hydrocarbons`) and Tier-3 (`Cryo-Helium`, `Superconductors`, `Xenocrystals`) worlds do not natively mine `Fer / Sil / Vol`. They still consume `Fer`, `Sil`, and `Vol` for local building construction and Space Elevator upkeep (`U_exotic = 0`), supplied through Orbital Drop Pods from Tier-1 colonies in the first two solar systems.
+
+- **Deep-Space Route Establishment:** Accessing deeper or harsher solar systems may require launching **multiple Colony Ships** — some vessels may be lost en route or encounter worlds that are difficult to settle. Once a route/colony is established, subsequent ships and inter-system resource freight travel along that route **without loss**, reinforcing why Colony Ships keep a **flat build cost** rather than escalating per ship.
 
 ---
 
@@ -175,6 +178,7 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
   2. Surface production across all planets.
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
   4. **Orbital Drop Pods (`Orbit → Planets`):** advance `dropProgressSeconds` only when unpaused and Station grid efficiency is `100%`; when `dropProgressSeconds >= 30s`, execute equal-share water-filling with `D(L) = 595 × (1 + L² + 2L)` and `5%` payload loss, then subtract `30s`.
+  5. **Shipyard Slipway Assembly:** if a ship build is active and `shipyard >= 1`, add `10 × L × stationGridEfficiency` hull points per `5s` tick. When accumulated hull points reach `>= ship.hullPoints`, complete that ship, increment `solarStation.ships[shipId]`, and discard any remaining points on that tick (never completing one ship and starting/advancing the next on the same tick).
   *(Running lift before drop prevents ping-ponging a freshly dropped resource straight back up on the same tick.)*
 - **Save Schema (`version: 2`, no `v1` migration during active development):**
   - Stores `galaxy`, `planets: [homeworld, ...]` (each with its own `resources`, `buildings`, `elevatorEnabled`, `dropReceiveFilter`, and `activeBuilds`), `activePlanetId`, shared empire `tech` + `activeTechBuilds`, and `solarStation` (`unlocked`, `buildings`, `resources`, `activeBuilds`, `dropPodsEnabled`, `dropProgressSeconds`, `ships`).
@@ -190,6 +194,11 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
    - Starter orbital stockpile: **`2,400 Fer / 1,400 Sil / 1,200 Vol`** (`STARTER_ORBITAL_STOCKPILE`)
    - `solar_satellites`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 800, silicates: 400 }`, base duration `60s`, `+25 MW/Lv`, `0 MW` draw
    - `orbital_storage`: quadratic `[1, -1, 1]` (`n² - n + 1`), base cost `{ ferrite: 1200, silicates: 600 }`, base duration `90s`, `11,900 × (1 + L² + 2L)` per resource, `0 MW` draw
-2. **Remaining for Chunks 3 & 4:**
-   - Exact cost curves, build durations, and MW draws for `shipyard`, `orbital_drop_pods`, and **Colony Ships**.
-   - Exact research durations for **`Orbital Shipyard`** and **`Orbital Drop Pods`**.
+2. **Locked for Chunks 3 & 4 (provisional playtest values):**
+   - Tech research (free cost, empire-wide):
+     - **`Orbital Drop Pods`** (unlocked on 2nd planet colonized): **`2,520s`** (`42m`, continuing M1's `630s × k` cadence).
+     - **`Orbital Shipyard`** (unlocked on 2nd Space Elevator built): **`3,150s`** (`52m 30s`).
+   - `orbital_drop_pods`: quadratic `[1, -1, 1]` (`n² - n + 1`), base cost `{ ferrite: 1600, silicates: 800 }`, base duration `120s`, **`15 MW × L`** draw, `D(L) = 595 × (1 + L² + 2L)`.
+   - `shipyard`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 3000, silicates: 1800 }`, base duration `180s`, **`20 MW × L`** draw, **`10 × L`** hull points per `5s` tick (discrete completion — no same-tick rollover into the next ship).
+   - `colony_ship`: **flat cost** `{ ferrite: 2000, silicates: 1200, volatiles: 2400 }` (no per-ship cost growth), **`1,200` hull points** (`120` ticks = `600s` / `10m` at Shipyard Lv 1; `300s` at Lv 2; `200s` at Lv 3), `0 MW` draw.
+   *(Power synergy: `Drop Pods Lv 1 (15 MW)` + `Shipyard Lv 1 (20 MW)` = `35 MW`, matching `Solar Satellites Lv 1` (`10 + 25 = 35 MW`) exactly.)*
