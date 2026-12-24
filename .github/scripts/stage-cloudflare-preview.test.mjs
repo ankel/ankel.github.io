@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   COMMIT_SHA_PLACEHOLDER,
+  normalizeSiteUrl,
   parseChangedApps,
   shouldExcludeEntry,
   stagePreview,
@@ -273,6 +274,54 @@ describe('stage-cloudflare-preview', () => {
       assert.equal(fs.existsSync(path.join(outDir, '_headers')), true);
       assert.equal(fs.existsSync(path.join(outDir, 'index.html')), true);
       assert.equal(fs.existsSync(path.join(outDir, 'apps', 'index.html')), true);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('normalizeSiteUrl validates origins and rejects invalid schemes, paths, queries, or hashes', () => {
+    assert.equal(normalizeSiteUrl(''), '');
+    assert.equal(normalizeSiteUrl('   '), '');
+    assert.equal(normalizeSiteUrl('https://example.com'), 'https://example.com');
+    assert.equal(normalizeSiteUrl('https://example.com/'), 'https://example.com');
+    assert.equal(normalizeSiteUrl('  http://localhost:8080///  '), 'http://localhost:8080');
+
+    assert.throws(() => normalizeSiteUrl('example.com'), /root origin/i);
+    assert.throws(() => normalizeSiteUrl('ftp://example.com'), /http:\/\/ and https:\/\//i);
+    assert.throws(() => normalizeSiteUrl('https://example.com/blog'), /without a path/i);
+    assert.throws(() => normalizeSiteUrl('https://example.com/?a=1'), /without a path/i);
+    assert.throws(() => normalizeSiteUrl('https://example.com/#top'), /without a path/i);
+  });
+
+  it('stagePreview points unchanged Node apps at siteUrl when set and falls back to GitHub Pages when omitted', () => {
+    const tmpRoot = makeTempDir('cf-preview-site-url-');
+    try {
+      const appsDir = path.join(tmpRoot, 'apps');
+      writeFile(path.join(appsDir, 'demo-static', 'index.html'), '<h1>Static</h1>');
+      writeFile(
+        path.join(appsDir, 'unchanged-node', 'package.json'),
+        JSON.stringify({ name: 'unchanged-node', scripts: { build: 'exit 1' } }),
+      );
+
+      const outCustom = path.join(tmpRoot, 'out-custom');
+      stagePreview({
+        appsDir,
+        outDir: outCustom,
+        siteUrl: 'https://example.com/',
+        buildAllNode: false,
+      });
+      const customHtml = fs.readFileSync(path.join(outCustom, 'index.html'), 'utf8');
+      assert.match(customHtml, /href="https:\/\/example\.com\/apps\/unchanged-node\/"/);
+      assert.doesNotMatch(customHtml, /ankel\.github\.io\/apps\/unchanged-node/);
+
+      const outDefault = path.join(tmpRoot, 'out-default');
+      stagePreview({
+        appsDir,
+        outDir: outDefault,
+        buildAllNode: false,
+      });
+      const defaultHtml = fs.readFileSync(path.join(outDefault, 'index.html'), 'utf8');
+      assert.match(defaultHtml, /href="https:\/\/ankel\.github\.io\/apps\/unchanged-node\/"/);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
