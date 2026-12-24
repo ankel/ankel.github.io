@@ -1600,7 +1600,10 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.equal(fireRes.dropCycles, 1);
     assert.equal(state.solarStation.dropProgressSeconds, 0);
     assert.equal(state.tickAccumulator, 0);
-    const budget = getDropPodBudget(1); // 2,380
+    const budget = getDropPodBudget(1); // 357
+    assert.equal(budget, 357);
+    assert.equal(getDropPodBudget(2), 803);
+    assert.equal(getDropPodBudget(3), 1428);
     approxEqual(fireRes.droppedGross.ferrite + fireRes.droppedGross.silicates + fireRes.droppedGross.volatiles, budget, 1e-6);
     approxEqual(fireRes.dropped.ferrite, (budget / 3) * DROP_DELIVERY_RATIO, 1e-6);
     approxEqual(orbitB.resources.ferrite, BASE_FERRITE_TRICKLE * 7 + fireRes.dropped.ferrite, 1e-6);
@@ -1702,44 +1705,44 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.deepEqual(state.solarStation.dropPriorityOrder, [pC.id, pB.id, pA.id]);
     assert.deepEqual(state.planets.map((p) => p.orbit), ['a', 'b', 'c']);
 
-    // pC opts in only to Fer & Sil; Fer has only 190 free headroom (gross cap 200)
+    // pC opts in only to Fer & Sil; Fer has 57 free headroom (gross cap 60), Sil has 228 free headroom (gross cap 240)
     setPlanetDropReceiveFilter(state, pC.id, 'volatiles', false);
-    pC.resources = { ferrite: 3400 - 190, silicates: 3400 - 1900, volatiles: 0 }; // sil free=1900 -> gross cap 2000
+    pC.resources = { ferrite: 3400 - 57, silicates: 3400 - 228, volatiles: 0 };
     state.solarStation.resources = { ferrite: 3000, silicates: 3000, volatiles: 3000 };
 
     const totalFerBefore = state.stats.totalFerrite;
     const totalSilBefore = state.stats.totalSilicates;
     const totalVolBefore = state.stats.totalVolatiles;
 
-    // Check pure read-only plan at exact 190 Fer / 1900 Sil headroom on pC:
-    // Budget Lv 1 = 2,380 gross.
-    // pC: Fer capped at 200 gross (190 net), Sil capped at 2,000 gross (1,900 net) -> leftover 180 gross cascades to pB!
-    // pB: all 3 resources eligible with 3,400 free headroom -> gets 60 gross each (57 net each).
+    // Check pure read-only plan at exact 57 Fer / 228 Sil headroom on pC:
+    // Budget Lv 1 = 357 gross.
+    // pC: Fer capped at 60 gross (57 net), Sil capped at 240 gross (228 net) -> leftover 57 gross cascades to pB!
+    // pB: all 3 resources eligible with 3,400 free headroom -> gets 19 gross each (18.05 net each).
     const plan = computeOrbitalDropPlan(state);
-    approxEqual(plan.perPlanet[pC.id].gross.ferrite, 200, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].net.ferrite, 190, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].gross.silicates, 2000, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].net.silicates, 1900, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].gross.ferrite, 60, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].net.ferrite, 57, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].gross.silicates, 240, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].net.silicates, 228, 1e-6);
     assert.equal(plan.perPlanet[pC.id].gross.volatiles, 0);
     for (const key of RESOURCE_KEYS) {
-      approxEqual(plan.perPlanet[pB.id].gross[key], 60, 1e-6);
-      approxEqual(plan.perPlanet[pB.id].net[key], 57, 1e-6);
+      approxEqual(plan.perPlanet[pB.id].gross[key], 19, 1e-6);
+      approxEqual(plan.perPlanet[pB.id].net[key], 18.05, 1e-6);
     }
 
-    // Offset pC ferrite by 1 tick of lander trickle so Phase 4 sees exact 190 headroom after Phase 2 production
-    pC.resources.ferrite = 3400 - 190 - BASE_FERRITE_TRICKLE;
+    // Offset pC ferrite by 1 tick of lander trickle so Phase 4 sees exact 57 headroom after Phase 2 production
+    pC.resources.ferrite = 3400 - 57 - BASE_FERRITE_TRICKLE;
     state.solarStation.dropProgressSeconds = DROP_CYCLE_SECONDS - TICK_INTERVAL_SECONDS;
     const res = tick(state, TICK_INTERVAL_SECONDS, start + TICK_INTERVAL_SECONDS * 1000);
     assert.equal(res.dropCycles, 1);
     approxEqual(pC.resources.ferrite, 3400, 1e-6);
     approxEqual(pC.resources.silicates, 3400, 1e-6);
     assert.equal(pC.resources.volatiles, 0);
-    approxEqual(pB.resources.ferrite, 57 + BASE_FERRITE_TRICKLE, 1e-6);
-    approxEqual(pB.resources.silicates, 57, 1e-6);
-    approxEqual(pB.resources.volatiles, 57, 1e-6);
-    approxEqual(state.solarStation.resources.ferrite, 3000 - 260, 1e-6);
-    approxEqual(state.solarStation.resources.silicates, 3000 - 2060, 1e-6);
-    approxEqual(state.solarStation.resources.volatiles, 3000 - 60, 1e-6);
+    approxEqual(pB.resources.ferrite, 18.05 + BASE_FERRITE_TRICKLE, 1e-6);
+    approxEqual(pB.resources.silicates, 18.05, 1e-6);
+    approxEqual(pB.resources.volatiles, 18.05, 1e-6);
+    approxEqual(state.solarStation.resources.ferrite, 3000 - 79, 1e-6);
+    approxEqual(state.solarStation.resources.silicates, 3000 - 259, 1e-6);
+    approxEqual(state.solarStation.resources.volatiles, 3000 - 19, 1e-6);
 
     // Dropped cargo must NOT double-count in stats.total* (only 1 tick of lander trickle on pB + pC)
     approxEqual(state.stats.totalFerrite, totalFerBefore + BASE_FERRITE_TRICKLE * 2, 1e-6);

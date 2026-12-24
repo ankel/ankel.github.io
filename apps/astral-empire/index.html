@@ -50,16 +50,21 @@
         <!-- Tab Panel 2: Planet (default active) -->
         <div role="tabpanel" id="panel-planet" aria-labelledby="tab-planet">
           <div class="panel-inner">
-            <div id="planetSelectorWrap" class="planet-selector-wrap" hidden>
-              <label for="planetSelect" class="planet-select-label">Planet</label>
-              <select id="planetSelect" name="planet" class="planet-select"></select>
-            </div>
+            <div id="planetHeaderBar" class="planet-header-bar">
+              <button type="button" id="planetPrevBtn" class="planet-nav-btn interactive-scale" aria-label="Previous planet" title="Previous planet" hidden>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10.25 3.25 5.5 8l4.75 4.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
 
-            <div class="planet-meta">
-              <span id="planetName" class="planet-name">Initializing...</span>
-              <span class="meta-dot" aria-hidden="true">•</span>
-              <span id="planetClass">Tier-1 Rocky Barren</span>
-              <span id="planetStatusBadge" class="planet-status-badge" hidden>Uncolonized</span>
+              <div class="planet-meta">
+                <span id="planetName" class="planet-name">Initializing...</span>
+                <span class="meta-dot" aria-hidden="true">•</span>
+                <span id="planetClass">Tier-1 Rocky Barren</span>
+                <span id="planetStatusBadge" class="planet-status-badge" hidden>Uncolonized</span>
+              </div>
+
+              <button type="button" id="planetNextBtn" class="planet-nav-btn interactive-scale" aria-label="Next planet" title="Next planet" hidden>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M5.75 3.25 10.5 8l-4.75 4.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
             </div>
 
             <div id="planetColonizedView" class="planet-view-stack">
@@ -79,21 +84,21 @@
                         <span class="storage-dot ferrite" aria-hidden="true"></span>
                         <span class="storage-label">Ferrite</span>
                         <strong class="storage-val"><span id="resFerrite">340</span>/<span id="capFerrite">3,400</span></strong>
-                        <span id="rateFerrite" class="storage-rate">+1.0/5s</span>
+                        <span id="rateFerrite" class="storage-rate">+1</span>
                       </div>
 
                       <div id="silicatesItem" class="storage-item" hidden>
                         <span class="storage-dot silicates" aria-hidden="true"></span>
                         <span class="storage-label">Silicates</span>
                         <strong class="storage-val"><span id="resSilicates">0</span>/<span id="capSilicates">3,400</span></strong>
-                        <span id="rateSilicates" class="storage-rate">+0.0/5s</span>
+                        <span id="rateSilicates" class="storage-rate">+0</span>
                       </div>
 
                       <div id="volatilesItem" class="storage-item" hidden>
                         <span class="storage-dot volatiles" aria-hidden="true"></span>
                         <span class="storage-label">Volatiles</span>
                         <strong class="storage-val"><span id="resVolatiles">0</span>/<span id="capVolatiles">3,400</span></strong>
-                        <span id="rateVolatiles" class="storage-rate">+0.0/5s</span>
+                        <span id="rateVolatiles" class="storage-rate">+0</span>
                       </div>
                     </div>
                     <div id="storageResourcesClone" class="storage-resources-group storage-resources-clone" aria-hidden="true" hidden></div>
@@ -148,21 +153,21 @@
                       <span class="storage-dot ferrite" aria-hidden="true"></span>
                       <span class="storage-label">Fer</span>
                       <strong class="storage-val"><span id="orbFerrite">0</span>/<span id="orbCapFerrite">11.9k</span></strong>
-                      <span id="orbRateFerrite" class="storage-rate">+0.00/5s</span>
+                      <span id="orbRateFerrite" class="storage-rate">+0</span>
                     </div>
 
                     <div class="storage-item">
                       <span class="storage-dot silicates" aria-hidden="true"></span>
                       <span class="storage-label">Sil</span>
                       <strong class="storage-val"><span id="orbSilicates">0</span>/<span id="orbCapSilicates">11.9k</span></strong>
-                      <span id="orbRateSilicates" class="storage-rate">+0.00/5s</span>
+                      <span id="orbRateSilicates" class="storage-rate">+0</span>
                     </div>
 
                     <div class="storage-item">
                       <span class="storage-dot volatiles" aria-hidden="true"></span>
                       <span class="storage-label">Vol</span>
                       <strong class="storage-val"><span id="orbVolatiles">0</span>/<span id="orbCapVolatiles">11.9k</span></strong>
-                      <span id="orbRateVolatiles" class="storage-rate">+0.00/5s</span>
+                      <span id="orbRateVolatiles" class="storage-rate">+0</span>
                     </div>
                   </div>
                   <div id="orbitalResourcesClone" class="storage-resources-group storage-resources-clone" aria-hidden="true" hidden></div>

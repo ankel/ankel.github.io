@@ -58,7 +58,7 @@ Standard `.buildings-list` cards. **All orbital construction and ship build cost
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `solar_satellites` | **Solar Satellites** | Default (Station unlock) | Generates continuous Station MW power | `0 MW` | `+25 MW/Lv`, Curve B `[-1, 4, -3, 1]` |
 | `orbital_storage` | **Orbital Storage** | Default (Station unlock) | Expands **per-resource** orbital vault cap (`3.5×` planet cap) | `0 MW` | `11,900 × (1 + L² + 2L)` per resource |
-| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = 595 × (1 + L² + 2L)` resources from Orbit every `30s` of powered operation | `15 MW × L` (shed when paused) + `5%` payload loss (halted on Station brownout) | Inline **`[Drops: Active / Paused]`** toggle |
+| `orbital_drop_pods` | **Orbital Drop Pods** | Tech: `Orbital Drop Pods` (2nd planet colonized) | Drops up to `D(L) = round(89.25 × (1 + L² + 2L))` (`0.75%` of same-level Orbital Storage cap) resources from Orbit every `30s` of powered operation | `15 MW × L` (shed when paused) + `5%` payload loss (halted on Station brownout) | Inline **`[Drops: Active / Paused]`** toggle |
 | `shipyard` | **Shipyard** | Tech: `Orbital Shipyard` (2nd Space Elevator built) | Unlocks orbital slipways & ship assembly | **Constant** `20 MW × L` (no pause toggle; brownout throttles hull assembly) | `Lv 0` → `Lv 1` unlocks `Shipyard` sub-tab; adds `10 × L × stationGridEfficiency` hull points per `5s` tick |
 
 #### Sub-Tab 2: `Logistics`
@@ -140,14 +140,14 @@ Tracks a persistent `dropProgressSeconds ∈ [0, 30]` counter that advances cont
 - **Power Shedding & Station Brownout Cutoff:**
   - Pausing drops (`dropPodsEnabled === false`) freezes `dropProgressSeconds` in place and **sheds `15 MW × L`** of Station power demand (matching Space Elevator `OFF` shedding `20 MW × L`).
   - Any Station brownout completely cuts off drops — the `30s` drop progress bar **freezes** at its current value (retaining progress without firing) and resumes once Station power returns to `100%`.
-- **Cycle Gross Drop Budget `D(L)` (`5%` of same-level Orbital Storage cap):**
-  $$D(L) = 0.05 \times \text{orbitalCap}(L) = 595 \times (1 + L^2 + 2L) \quad (L \ge 1,\; D(0) = 0)$$
+- **Cycle Gross Drop Budget `D(L)` (`0.75%` of same-level Orbital Storage cap):**
+  $$D(L) = \text{round}\!\bigl(0.0075 \times \text{orbitalCap}(L)\bigr) = \text{round}\!\bigl(89.25 \times (1 + L^2 + 2L)\bigr) \quad (L \ge 1,\; D(0) = 0)$$
 
-  | Level `L` | Gross Drop `D(L)` (`5%` of cap) | Net Delivered (`95%`) | Same-Level Orbital Cap (Reference) |
+  | Level `L` | Gross Drop `D(L)` (`0.75%` of cap) | Net Delivered (`95%`) | Same-Level Orbital Cap (Reference) |
   | :---: | :---: | :---: | :---: |
-  | `1` | `2,380` | `2,261` | `47,600` |
-  | `2` | `5,355` | `5,087.25` | `107,100` |
-  | `3` | `9,520` | `9,044` | `190,400` |
+  | `1` | `357` | `339.15` | `47,600` |
+  | `2` | `803` | `762.85` | `107,100` |
+  | `3` | `1,428` | `1,356.6` | `190,400` |
 
 - **Default Receive Filters:** **`ON` everywhere** across all colonized planets (including Homeworld `Orbit a`). Capped planets automatically have `freeSpace = 0`, receiving `0` drops while full. A prominent 1-click **`[Pause Drops / Resume Drops]`** toggle lets players save orbital stock for Station builds or Colony Ships.
 - **Upkeep (deadlock-free):**
@@ -178,7 +178,7 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
   1. Apply completed builds/research due at this tick.
   2. Surface production across all planets.
   3. Simultaneous Space Elevator uplift (`Planet → Orbit`, equal-share water-filling `orbFree[r]`).
-  4. **Orbital Drop Pods (`Orbit → Planets`):** `dropProgressSeconds` charges continuously up to `30s` only when unpaused and Station grid efficiency is `100%`; on the `5s` tick when `dropProgressSeconds >= 30s`, execute top-down priority allocation (`dropPriorityOrder`, per-planet equal-share water-filling with `D(L) = 595 × (1 + L² + 2L)` and `5%` payload loss), then reset `dropProgressSeconds = 0`.
+  4. **Orbital Drop Pods (`Orbit → Planets`):** `dropProgressSeconds` charges continuously up to `30s` only when unpaused and Station grid efficiency is `100%`; on the `5s` tick when `dropProgressSeconds >= 30s`, execute top-down priority allocation (`dropPriorityOrder`, per-planet equal-share water-filling with `D(L) = round(89.25 × (1 + L² + 2L))` and `5%` payload loss), then reset `dropProgressSeconds = 0`.
   5. **Shipyard Slipway Assembly:** with constant `20 MW × L` Station draw when `shipyard >= 1`, start with `remHp = 10 × L × stationGridEfficiency` and loop while there is work:
      - If `activeShipBuild` is empty, drop any invalid IDs and peek `shipQueue[0]`. If `shipQueue` is empty or Orbital Storage cannot afford its flat cost, stop and discard any remaining `remHp` (keeping an unaffordable head queued to retry on the next `5s` tick). Otherwise deduct cost now, shift it off `shipQueue`, and start `activeShipBuild` at `0` hull points.
      - If `remHp > 0`, apply `remHp` toward `activeShipBuild`: when `remHp` completes the ship, increment `solarStation.ships[shipId]`, clear `activeShipBuild`, subtract the hull points spent, and continue the loop so excess hull points roll over into the next affordable queued ship(s) (or promote the next affordable queued ship at `0` hull points on exact completion).
@@ -202,7 +202,7 @@ Per [PLANET_TIERS_AND_ECONOMY.md](PLANET_TIERS_AND_ECONOMY.md), Tier-2 (`Tungste
    - Tech research (free cost, empire-wide):
      - **`Orbital Drop Pods`** (unlocked on 2nd planet colonized): **`2,520s`** (`42m`, continuing M1's `630s × k` cadence).
      - **`Orbital Shipyard`** (unlocked on 2nd Space Elevator built): **`3,150s`** (`52m 30s`).
-   - `orbital_drop_pods`: quadratic `[1, -1, 1]` (`n² - n + 1`), base cost `{ ferrite: 1600, silicates: 800 }`, base duration `120s`, **`15 MW × L`** draw, `D(L) = 595 × (1 + L² + 2L)`.
+   - `orbital_drop_pods`: quadratic `[1, -1, 1]` (`n² - n + 1`), base cost `{ ferrite: 1600, silicates: 800 }`, base duration `120s`, **`15 MW × L`** draw, `D(L) = round(89.25 × (1 + L² + 2L))` (`0.75%` of cap).
    - `shipyard`: Curve B `[-1, 4, -3, 1]`, base cost `{ ferrite: 3000, silicates: 1800 }`, base duration `180s`, **`20 MW × L`** draw, **`10 × L`** hull points per `5s` tick (excess hull points roll over into queued ships on the same tick; discarded if queue is empty or blocked).
    - `colony_ship`: **flat cost** `{ ferrite: 2000, silicates: 1200, volatiles: 2400 }` (no per-ship cost growth), **`1,200` hull points** (`120` ticks = `600s` / `10m` at Shipyard Lv 1; `300s` at Lv 2; `200s` at Lv 3), `0 MW` draw.
    *(Power synergy: `Drop Pods Lv 1 (15 MW)` + `Shipyard Lv 1 (20 MW)` = `35 MW`, matching `Solar Satellites Lv 1` (`10 + 25 = 35 MW`) exactly.)*

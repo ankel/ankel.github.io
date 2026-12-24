@@ -80,8 +80,9 @@
 
   const dom = {
     tierPill: document.getElementById('tierPill'),
-    planetSelectorWrap: document.getElementById('planetSelectorWrap'),
-    planetSelect: document.getElementById('planetSelect'),
+    planetHeaderBar: document.getElementById('planetHeaderBar'),
+    planetPrevBtn: document.getElementById('planetPrevBtn'),
+    planetNextBtn: document.getElementById('planetNextBtn'),
     planetName: document.getElementById('planetName'),
     planetClass: document.getElementById('planetClass'),
     planetStatusBadge: document.getElementById('planetStatusBadge'),
@@ -200,7 +201,6 @@
   let shipyardBlueprintEls = {};
   let lastShipQueueSig = '';
   let lastFleetSig = '';
-  let lastPlanetSelectorSig = '';
   let lastSurveySig = '';
   let selectedPlanetId = null;
   let activeSolarSubtab = 'station';
@@ -322,7 +322,13 @@
       }
 
       const visibleItems = Array.from(primary.querySelectorAll('.storage-item')).filter((el) => !el.hidden);
-      const sig = visibleItems.map((el) => el.textContent).join('|');
+      const sig = visibleItems.map((el) => {
+        const val = el.querySelector('.storage-val');
+        const rate = el.querySelector('.storage-rate');
+        const fullFlag = val && val.classList.contains('is-full') ? 'F' : '';
+        const odFlag = rate && rate.classList.contains('is-overdrive-boosted') ? 'O' : '';
+        return `${el.textContent}:${fullFlag}${odFlag}`;
+      }).join('|');
       if (sig !== lastSig || clone.hidden) {
         const frag = document.createDocumentFragment();
         for (const item of visibleItems) {
@@ -461,6 +467,16 @@
     return `${rem}s`;
   }
 
+  function fmtCountdownClock(seconds) {
+    const total = Math.max(0, Math.ceil((Number(seconds) || 0) - 1e-9));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
   function showToast(message) {
     dom.toast.textContent = message;
     dom.toast.classList.add('is-visible');
@@ -557,46 +573,58 @@
     return { isColonized: false, planet: null, planetDef: null };
   }
 
-  function renderPlanetSelector() {
-    if (!dom.planetSelectorWrap || !dom.planetSelect) return;
-    const showSelector = Boolean(state.solarStation.unlocked || isUnlockAll || state.planets.length > 1);
-    if (!showSelector) {
-      dom.planetSelectorWrap.hidden = true;
+  function renderPlanetNav() {
+    if (!dom.planetHeaderBar || !dom.planetPrevBtn || !dom.planetNextBtn) return;
+    const systemPlanets = Engine.getSystemPlanets(state, 0);
+    const showNav = Boolean(
+      (state.solarStation.unlocked || isUnlockAll || state.planets.length > 1) &&
+      systemPlanets.length > 1
+    );
+    dom.planetHeaderBar.classList.toggle('has-nav', showNav);
+    dom.planetPrevBtn.hidden = !showNav;
+    dom.planetNextBtn.hidden = !showNav;
+    if (!showNav) {
       selectedPlanetId = state.activePlanetId;
       return;
     }
-
-    const systemPlanets = Engine.getSystemPlanets(state, 0);
-    const colonizedIds = new Set(state.planets.map((p) => p.id));
     if (!selectedPlanetId || !systemPlanets.some((p) => p.id === selectedPlanetId)) {
       selectedPlanetId = state.activePlanetId;
     }
+    dom.planetPrevBtn.disabled = false;
+    dom.planetNextBtn.disabled = false;
+  }
 
-    const sig = systemPlanets
-      .map((p) => `${p.id}:${colonizedIds.has(p.id) ? (p.isStarter ? 'H' : 'C') : 'U'}`)
-      .join('|');
-    if (sig !== lastPlanetSelectorSig) {
-      lastPlanetSelectorSig = sig;
-      dom.planetSelect.innerHTML = '';
-      for (const p of systemPlanets) {
-        const option = document.createElement('option');
-        option.value = p.id;
-        const status = colonizedIds.has(p.id)
-          ? (p.isStarter ? 'Homeworld' : 'Colonized')
-          : 'Uncolonized';
-        option.textContent = `${p.name} — ${status}`;
-        dom.planetSelect.appendChild(option);
-      }
+  function selectPlanetById(planetId) {
+    if (!planetId) return;
+    clearAllPointerOverdrive(true);
+    selectedPlanetId = planetId;
+    const colonized = Engine.getPlanetById(state, selectedPlanetId);
+    if (colonized) {
+      Engine.setActivePlanet(state, colonized.id);
+      saveState();
     }
+    renderPlanetHeader();
+    updateUI();
+    if (colonized) {
+      requestAnimationFrame(() => planetMarquee.sync());
+    }
+  }
 
-    dom.planetSelectorWrap.hidden = false;
-    if (dom.planetSelect.value !== selectedPlanetId) {
-      dom.planetSelect.value = selectedPlanetId;
+  function stepSelectedPlanet(delta) {
+    const systemPlanets = Engine.getSystemPlanets(state, 0);
+    const len = systemPlanets.length;
+    if (len <= 1) return;
+    const currentIdx = systemPlanets.findIndex((p) => p && p.id === selectedPlanetId);
+    const baseIdx = currentIdx >= 0 ? currentIdx : 0;
+    const nextIdx = (baseIdx + delta + len) % len;
+    const nextPlanet = systemPlanets[nextIdx];
+    if (nextPlanet && nextPlanet.id) {
+      selectPlanetById(nextPlanet.id);
     }
   }
 
   function renderPlanetHeader() {
-    renderPlanetSelector();
+    renderPlanetNav();
     const ctx = getSelectedPlanetContext();
     if (ctx.isColonized && ctx.planet) {
       dom.planetName.textContent = ctx.planet.name;
@@ -655,7 +683,7 @@
     const pct = duration > 0 ? Math.min(100, Math.max(0, (progress / duration) * 100)) : 100;
     refs.wrap.setAttribute('aria-valuemax', String(duration));
     refs.wrap.setAttribute('aria-valuenow', String(Math.floor(progress)));
-    refs.wrap.setAttribute('aria-valuetext', `${Math.floor(progress)} of ${duration} seconds (${Math.round(pct)}%)`);
+    refs.wrap.setAttribute('aria-valuetext', `${fmtCountdownClock(Math.max(0, duration - progress))} remaining (${Math.round(pct)}%)`);
     refs.fill.style.width = `${pct.toFixed(2)}%`;
     refs.label.textContent = labelText;
   }
@@ -1096,19 +1124,28 @@
 
     dom.resFerrite.textContent = fmt(planet.resources.ferrite);
     dom.capFerrite.textContent = fmt(derived.caps.ferrite);
-    dom.rateFerrite.textContent = `+${fmtRate(derived.ratesPerTick.ferrite)}/5s`;
+    if (dom.resFerrite.parentElement) {
+      dom.resFerrite.parentElement.classList.toggle('is-full', derived.caps.ferrite > 0 && planet.resources.ferrite >= derived.caps.ferrite - 1e-6);
+    }
+    dom.rateFerrite.textContent = `+${fmtRate(derived.ratesPerTick.ferrite)}`;
     dom.rateFerrite.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.ferrite > 1e-6));
 
     dom.silicatesItem.hidden = !(Engine.getTechLevel(state, 'silicate_extraction') >= 1 || isUnlockAll);
     dom.resSilicates.textContent = fmt(planet.resources.silicates);
     dom.capSilicates.textContent = fmt(derived.caps.silicates);
-    dom.rateSilicates.textContent = `+${fmtRate(derived.ratesPerTick.silicates)}/5s`;
+    if (dom.resSilicates.parentElement) {
+      dom.resSilicates.parentElement.classList.toggle('is-full', derived.caps.silicates > 0 && planet.resources.silicates >= derived.caps.silicates - 1e-6);
+    }
+    dom.rateSilicates.textContent = `+${fmtRate(derived.ratesPerTick.silicates)}`;
     dom.rateSilicates.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.silicates > 1e-6));
 
     dom.volatilesItem.hidden = !(Engine.getTechLevel(state, 'volatiles') >= 1 || isUnlockAll);
     dom.resVolatiles.textContent = fmt(planet.resources.volatiles);
     dom.capVolatiles.textContent = fmt(derived.caps.volatiles);
-    dom.rateVolatiles.textContent = `+${fmtRate(derived.ratesPerTick.volatiles)}/5s`;
+    if (dom.resVolatiles.parentElement) {
+      dom.resVolatiles.parentElement.classList.toggle('is-full', derived.caps.volatiles > 0 && planet.resources.volatiles >= derived.caps.volatiles - 1e-6);
+    }
+    dom.rateVolatiles.textContent = `+${fmtRate(derived.ratesPerTick.volatiles)}`;
     dom.rateVolatiles.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.volatiles > 1e-6));
 
     planetMarquee.sync();
@@ -1265,7 +1302,8 @@
         refs.costList.hidden = true;
         refs.actionBtn.hidden = true;
         refs.progress.wrap.hidden = false;
-        const label = `Lv ${activeJob.targetLevel} • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`;
+        const remaining = Math.max(0, activeJob.duration - activeJob.progress);
+        const label = fmtCountdownClock(remaining);
         updateProgressBar(refs.progress, label, activeJob.progress, activeJob.duration);
       } else if (isMax) {
         refs.costList.hidden = true;
@@ -1300,15 +1338,24 @@
 
     dom.orbFerrite.textContent = fmt(station.resources.ferrite);
     dom.orbCapFerrite.textContent = fmt(orbitalDerived.caps.ferrite);
-    dom.orbRateFerrite.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.ferrite)}/5s`;
+    if (dom.orbFerrite.parentElement) {
+      dom.orbFerrite.parentElement.classList.toggle('is-full', orbitalDerived.caps.ferrite > 0 && station.resources.ferrite >= orbitalDerived.caps.ferrite - 1e-6);
+    }
+    dom.orbRateFerrite.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.ferrite)}`;
 
     dom.orbSilicates.textContent = fmt(station.resources.silicates);
     dom.orbCapSilicates.textContent = fmt(orbitalDerived.caps.silicates);
-    dom.orbRateSilicates.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.silicates)}/5s`;
+    if (dom.orbSilicates.parentElement) {
+      dom.orbSilicates.parentElement.classList.toggle('is-full', orbitalDerived.caps.silicates > 0 && station.resources.silicates >= orbitalDerived.caps.silicates - 1e-6);
+    }
+    dom.orbRateSilicates.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.silicates)}`;
 
     dom.orbVolatiles.textContent = fmt(station.resources.volatiles);
     dom.orbCapVolatiles.textContent = fmt(orbitalDerived.caps.volatiles);
-    dom.orbRateVolatiles.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.volatiles)}/5s`;
+    if (dom.orbVolatiles.parentElement) {
+      dom.orbVolatiles.parentElement.classList.toggle('is-full', orbitalDerived.caps.volatiles > 0 && station.resources.volatiles >= orbitalDerived.caps.volatiles - 1e-6);
+    }
+    dom.orbRateVolatiles.textContent = `+${fmtRate(orbitalDerived.inflowPerTick.volatiles)}`;
 
     solarMarquee.sync();
 
@@ -1397,7 +1444,8 @@
         refs.costList.hidden = true;
         refs.actionBtn.hidden = true;
         refs.progress.wrap.hidden = false;
-        const label = `Lv ${activeJob.targetLevel} • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`;
+        const remaining = Math.max(0, activeJob.duration - activeJob.progress);
+        const label = fmtCountdownClock(remaining);
         updateProgressBar(refs.progress, label, activeJob.progress, activeJob.duration);
       } else {
         const cost = Engine.getStationBuildingCost(state, id);
@@ -1822,8 +1870,8 @@
           renderPlanetHeader();
           updateUI();
           selectTab(document.getElementById('tab-planet'));
-          if (dom.planetSelect && !dom.planetSelectorWrap.hidden) {
-            dom.planetSelect.focus();
+          if (dom.planetNextBtn && !dom.planetNextBtn.hidden) {
+            dom.planetNextBtn.focus();
           }
         });
       } else {
@@ -3635,7 +3683,6 @@
     shipyardBlueprintEls = {};
     lastShipQueueSig = '';
     lastFleetSig = '';
-    lastPlanetSelectorSig = '';
     lastSurveySig = '';
     techMapScrollState = null;
     selectedPlanetId = state.activePlanetId;
@@ -3720,21 +3767,11 @@
     };
     dom.openResetBtn.addEventListener('click', openResetModal);
 
-    if (dom.planetSelect) {
-      dom.planetSelect.addEventListener('change', () => {
-        clearAllPointerOverdrive(true);
-        selectedPlanetId = dom.planetSelect.value;
-        const colonized = Engine.getPlanetById(state, selectedPlanetId);
-        if (colonized) {
-          Engine.setActivePlanet(state, colonized.id);
-          saveState();
-        }
-        renderPlanetHeader();
-        updateUI();
-        if (colonized) {
-          requestAnimationFrame(() => planetMarquee.sync());
-        }
-      });
+    if (dom.planetPrevBtn) {
+      dom.planetPrevBtn.addEventListener('click', () => stepSelectedPlanet(-1));
+    }
+    if (dom.planetNextBtn) {
+      dom.planetNextBtn.addEventListener('click', () => stepSelectedPlanet(1));
     }
 
     if (dom.uncolonizedHeroBtn) {
@@ -3752,7 +3789,6 @@
         const newPlanet = Engine.colonizePlanet(state, selectedPlanetId, now);
         if (!newPlanet) return;
         selectedPlanetId = newPlanet.id;
-        lastPlanetSelectorSig = '';
         lastLogisticsSig = '';
         lastLogisticsIdSetSig = '';
         lastPriorityOrderSig = '';
