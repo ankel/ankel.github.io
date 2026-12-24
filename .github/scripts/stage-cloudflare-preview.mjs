@@ -55,7 +55,46 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
-function resolveProdAppsBaseUrl(repo = 'ankel/ankel.github.io') {
+/**
+ * Validates and normalizes a root site origin URL (e.g. "https://example.com").
+ * Returns '' for empty input; throws if the URL has an unsupported protocol, path, query, or hash.
+ */
+export function normalizeSiteUrl(rawUrl = '') {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  const withoutTrailingSlashes = trimmed.replace(/\/+$/, '');
+  let parsed;
+  try {
+    parsed = new URL(withoutTrailingSlashes);
+  } catch {
+    throw new Error(
+      `Invalid site URL "${trimmed}". Pass a root origin such as https://example.com (no path).`,
+    );
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Invalid site URL "${trimmed}". Only http:// and https:// origins are supported (e.g. https://example.com).`,
+    );
+  }
+  if (
+    (parsed.pathname && parsed.pathname !== '/') ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
+    throw new Error(
+      `Invalid site URL "${trimmed}". Pass a root origin like https://example.com without a path, query string, or hash.`,
+    );
+  }
+  return parsed.origin;
+}
+
+export function resolveProdAppsBaseUrl(repo = 'ankel/ankel.github.io', siteUrl = '') {
+  const normalizedSiteUrl = normalizeSiteUrl(siteUrl);
+  if (normalizedSiteUrl) {
+    return `${normalizedSiteUrl}/apps/`;
+  }
   const match = /^([^/]+)\/([^/]+)$/.exec(repo.trim());
   if (!match) {
     return 'https://ankel.github.io/apps/';
@@ -84,10 +123,11 @@ export function buildIndexHtml({
   prNumber = '',
   commitSha = '',
   repo = 'ankel/ankel.github.io',
+  siteUrl = '',
   builtAt = new Date().toISOString(),
 } = {}) {
   const changedSet = new Set(changedApps);
-  const prodBaseUrl = resolveProdAppsBaseUrl(repo);
+  const prodBaseUrl = resolveProdAppsBaseUrl(repo, siteUrl);
   const shortSha = formatShortSha(commitSha);
 
   const changedDeployedApps = apps.filter(
@@ -425,7 +465,7 @@ ${allAppsContent}
 `;
 }
 
-function copyStaticDir(srcDir, destDir) {
+export function copyStaticDir(srcDir, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -473,6 +513,7 @@ export function stagePreview({
   prNumber = '',
   commitSha = '',
   repo = 'ankel/ankel.github.io',
+  siteUrl = '',
   buildAllNode = false,
   builtAt = new Date().toISOString(),
 } = {}) {
@@ -542,6 +583,7 @@ export function stagePreview({
     prNumber,
     commitSha,
     repo,
+    siteUrl,
     builtAt,
   });
   fs.writeFileSync(path.join(outDir, 'index.html'), indexHtml, 'utf8');
@@ -573,6 +615,7 @@ function parseCliArgs(argv) {
     prNumber: '',
     commitSha: '',
     repo: 'ankel/ankel.github.io',
+    siteUrl: '',
     buildAllNode: false,
   };
 
@@ -608,6 +651,9 @@ function parseCliArgs(argv) {
       case '--repo':
         opts.repo = next();
         break;
+      case '--site-url':
+        opts.siteUrl = next();
+        break;
       case '--build-all-node':
         opts.buildAllNode = true;
         break;
@@ -639,6 +685,7 @@ function main() {
     prNumber: opts.prNumber,
     commitSha: opts.commitSha,
     repo: opts.repo,
+    siteUrl: opts.siteUrl,
     buildAllNode: opts.buildAllNode,
   });
 

@@ -4,8 +4,9 @@
 #   - CLOUDFLARE_API_TOKEN   Custom token with permission: Account -> Cloudflare Pages -> Edit
 #   - CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID (Workers & Pages sidebar)
 #
-# Optional repository variable (Settings -> Secrets and variables -> Actions -> Variables):
+# Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
 #   - CLOUDFLARE_PAGES_PROJECT  Pages project name (default: ankel-apps-preview; auto-created if missing)
+#   - CLOUDFLARE_SITE_URL       Root site origin URL (e.g. https://example.com) for unchanged Node/Vite app links (default: https://ankel.github.io)
 
 name: Preview apps on Cloudflare Pages
 
@@ -46,7 +47,7 @@ jobs:
           node-version: '22'
 
       - name: Run preview staging unit tests
-        run: node --test .github/scripts/stage-cloudflare-preview.test.mjs
+        run: node --test .github/scripts/stage-cloudflare-*.test.mjs
 
       - name: Collect changed PR files
         if: github.event_name == 'pull_request'
@@ -71,6 +72,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           REPO: ${{ github.repository }}
+          CLOUDFLARE_SITE_URL: ${{ vars.CLOUDFLARE_SITE_URL }}
           BUILD_ALL_NODE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node_apps && 'true' || 'false' }}
         run: |
           set -euo pipefail
@@ -84,6 +86,9 @@ jobs:
             --repo "$REPO"
             --commit-sha "$COMMIT_SHA"
           )
+          if [ -n "$CLOUDFLARE_SITE_URL" ]; then
+            args+=(--site-url "$CLOUDFLARE_SITE_URL")
+          fi
           if [ -n "$PR_NUMBER" ]; then
             args+=(--pr-number "$PR_NUMBER")
           fi
@@ -118,7 +123,10 @@ jobs:
               echo ""
               echo "1. \`CLOUDFLARE_API_TOKEN\` — Cloudflare Dashboard -> **My Profile -> API Tokens -> Create Token -> Create Custom Token** with permission **Account -> Cloudflare Pages -> Edit** (scoped to your account)."
               echo "2. \`CLOUDFLARE_ACCOUNT_ID\` — Cloudflare Dashboard -> **Workers & Pages** (right sidebar)."
-              echo "3. *(Optional)* Repository variable \`CLOUDFLARE_PAGES_PROJECT\` to customize the Pages project name (defaults to \`ankel-apps-preview\`)."
+              echo ""
+              echo "Optional repository variables in **https://github.com/${REPO}/settings/variables/actions**:"
+              echo "1. \`CLOUDFLARE_PAGES_PROJECT\` — Customize the preview Pages project name (defaults to \`ankel-apps-preview\`)."
+              echo "2. \`CLOUDFLARE_SITE_URL\` — Root site origin URL (e.g. \`https://example.com\`, no path) for unchanged Node/Vite app links in the preview launcher (defaults to \`https://ankel.github.io\`)."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secrets. See the job summary for setup steps."
             exit 1
