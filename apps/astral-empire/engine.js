@@ -422,66 +422,158 @@
     }
   };
 
+  function getNormalizedParentTechs(def) {
+    if (!def) return Object.freeze([]);
+    const rawList = Array.isArray(def.parentTechs)
+      ? def.parentTechs
+      : (def.parentTech !== undefined ? (def.parentTech ? [def.parentTech] : []) : (def.requiresTech ? [def.requiresTech] : []));
+    const byId = new Map();
+    for (const raw of rawList) {
+      if (!raw) continue;
+      let id = '';
+      let level = 1;
+      if (typeof raw === 'string') {
+        id = raw.trim();
+      } else if (typeof raw === 'object' && typeof raw.id === 'string') {
+        id = raw.id.trim();
+        level = Math.max(1, Math.floor(Number(raw.level) || 1));
+      }
+      if (!id) continue;
+      const prev = byId.get(id);
+      if (prev === undefined || level > prev) {
+        byId.set(id, level);
+      }
+    }
+    const result = [];
+    for (const [id, level] of byId.entries()) {
+      result.push(Object.freeze({ id, level }));
+    }
+    return Object.freeze(result);
+  }
+
   function getNormalizedParentTech(def) {
-    if (!def) return null;
-    const raw = def.parentTech !== undefined ? def.parentTech : def.requiresTech;
-    if (!raw) return null;
-    if (typeof raw === 'string') {
-      return { id: raw, level: 1 };
+    return getNormalizedParentTechs(def)[0] || null;
+  }
+
+  function getNormalizedBuildingPrereqs(def) {
+    if (!def || !def.requiresBuilding) return Object.freeze([]);
+    const rawList = Array.isArray(def.requiresBuilding) ? def.requiresBuilding : [def.requiresBuilding];
+    const result = [];
+    for (const req of rawList) {
+      if (!req || typeof req !== 'object' || typeof req.id !== 'string' || !req.id.trim()) continue;
+      result.push(Object.freeze({
+        id: req.id.trim(),
+        level: Math.max(1, Math.floor(Number(req.level) || 1)),
+        count: Math.max(1, Math.floor(Number(req.count) || 1))
+      }));
     }
-    if (typeof raw === 'object' && typeof raw.id === 'string' && raw.id.trim()) {
-      return {
-        id: raw.id,
-        level: Math.max(1, Math.floor(Number(raw.level) || 1))
-      };
-    }
-    return null;
+    return Object.freeze(result);
   }
 
   function buildTechTreeIndex(defs) {
     const ids = Object.keys(defs);
-    const roots = [];
+    const defIndex = {};
+    const parents = {};
     const children = {};
-    for (const id of ids) {
+    const childSets = {};
+    const inDegree = {};
+    const edges = [];
+
+    ids.forEach((id, idx) => {
+      defIndex[id] = idx;
+      parents[id] = [];
       children[id] = [];
-    }
+      childSets[id] = new Set();
+      inDegree[id] = 0;
+    });
+
     for (const id of ids) {
-      const parent = getNormalizedParentTech(defs[id]);
-      if (!parent) {
-        roots.push(id);
-      } else {
+      const parentList = getNormalizedParentTechs(defs[id]);
+      parents[id] = parentList;
+      inDegree[id] = parentList.length;
+      for (const parent of parentList) {
         if (!Object.prototype.hasOwnProperty.call(defs, parent.id)) {
           throw new Error(`Tech "${id}" references missing parentTech "${parent.id}"`);
         }
-        children[parent.id].push(id);
+        if (!childSets[parent.id].has(id)) {
+          childSets[parent.id].add(id);
+          children[parent.id].push(id);
+        }
+        edges.push(Object.freeze({ from: parent.id, to: id, level: parent.level }));
       }
     }
+
+    const roots = ids.filter((id) => parents[id].length === 0);
     const order = [];
-    const visited = new Set();
     const queue = [...roots];
     while (queue.length > 0) {
       const current = queue.shift();
-      if (visited.has(current)) continue;
-      visited.add(current);
       order.push(current);
       for (const childId of children[current]) {
-        if (!visited.has(childId)) {
+        inDegree[childId] -= 1;
+        if (inDegree[childId] === 0) {
           queue.push(childId);
         }
       }
     }
+
     if (order.length !== ids.length) {
-      const missing = ids.filter((id) => !visited.has(id));
-      throw new Error(`Tech tree contains cycle or unreachable node(s): ${missing.join(', ')}`);
+      const placed = new Set(order);
+      const missing = ids.filter((id) => !placed.has(id));
+      throw new Error(`Tech graph contains cycle or unreachable node(s): ${missing.join(', ')}`);
     }
+
+    const depth = {};
+    const rawLayers = [];
+    for (const id of order) {
+      const pList = parents[id];
+      const d = pList.length === 0
+        ? 0
+        : Math.max(...pList.map((p) => depth[p.id] + 1));
+      depth[id] = d;
+      if (!rawLayers[d]) rawLayers[d] = [];
+      rawLayers[d].push(id);
+    }
+
+    // Barycenter ordering per layer (centered relative to parent layer width) to minimize edge crossings
+    const centeredPos = {};
+    const layers = rawLayers.map((layerIds, d) => {
+      const list = (layerIds || []).slice();
+      if (d >= 1) {
+        list.sort((a, b) => {
+          const avgPos = (nodeId) => {
+            const pList = parents[nodeId];
+            if (!pList.length) return 0;
+            let sum = 0;
+            for (const p of pList) sum += centeredPos[p.id] || 0;
+            return sum / pList.length;
+          };
+          const diff = avgPos(a) - avgPos(b);
+          if (Math.abs(diff) > 1e-9) return diff;
+          return defIndex[a] - defIndex[b];
+        });
+      }
+      const mid = (list.length - 1) / 2;
+      list.forEach((nodeId, idx) => {
+        centeredPos[nodeId] = idx - mid;
+      });
+      return Object.freeze(list);
+    });
+
+    const frozenParents = {};
     const frozenChildren = {};
     for (const id of ids) {
+      frozenParents[id] = parents[id];
       frozenChildren[id] = Object.freeze(children[id]);
     }
     return {
       roots: Object.freeze(roots),
+      parents: Object.freeze(frozenParents),
       children: Object.freeze(frozenChildren),
-      order: Object.freeze(order)
+      edges: Object.freeze(edges),
+      order: Object.freeze(order),
+      depth: Object.freeze(depth),
+      layers: Object.freeze(layers)
     };
   }
 
@@ -491,7 +583,7 @@
       name: 'Silicate Extraction',
       shortDesc: 'Unlocks Silicate Extractor to refine crystalline sands for optics and vault liners.',
       unlocks: ['Silicate Extractor'],
-      parentTech: null,
+      parentTechs: Object.freeze([]),
       requiresBuilding: { id: 'ferrite_miner', level: 3 },
       requiresPlanets: null,
       maxLevel: 1,
@@ -507,7 +599,7 @@
       name: 'Pressurized Depot Logistics',
       shortDesc: 'Unlocks Storage Depot to expand unified planetary resource vaults.',
       unlocks: ['Storage Depot'],
-      parentTech: Object.freeze({ id: 'silicate_extraction', level: 1 }),
+      parentTechs: Object.freeze([Object.freeze({ id: 'silicate_extraction', level: 1 })]),
       requiresBuilding: null,
       requiresPlanets: null,
       maxLevel: 1,
@@ -523,7 +615,7 @@
       name: 'Cryo-Volatile Harvesting',
       shortDesc: 'Unlocks Volatile Harvester to capture ice and propellant reserves.',
       unlocks: ['Volatile Harvester'],
-      parentTech: Object.freeze({ id: 'silicate_extraction', level: 1 }),
+      parentTechs: Object.freeze([Object.freeze({ id: 'silicate_extraction', level: 1 })]),
       requiresBuilding: { id: 'silicate_extractor', level: 3 },
       requiresPlanets: null,
       maxLevel: 1,
@@ -539,7 +631,10 @@
       name: 'Space Elevator',
       shortDesc: 'Unlocks the Space Elevator — Milestone 1 victory megastructure.',
       unlocks: ['Space Elevator'],
-      parentTech: Object.freeze({ id: 'volatiles', level: 1 }),
+      parentTechs: Object.freeze([
+        Object.freeze({ id: 'storage_logistics', level: 1 }),
+        Object.freeze({ id: 'volatiles', level: 1 })
+      ]),
       requiresBuilding: { id: 'volatile_harvester', level: 3 },
       requiresPlanets: null,
       maxLevel: 1,
@@ -555,7 +650,7 @@
       name: 'Orbital Drop Pods',
       shortDesc: 'Unlocks the Solar Station Orbital Drop Pods bay for automated 30s cargo drops to prioritized colonies.',
       unlocks: ['Orbital Drop Pods'],
-      parentTech: Object.freeze({ id: 'space_elevator', level: 1 }),
+      parentTechs: Object.freeze([Object.freeze({ id: 'space_elevator', level: 1 })]),
       requiresBuilding: null,
       requiresPlanets: 2,
       maxLevel: 1,
@@ -571,7 +666,7 @@
       name: 'Orbital Shipyard',
       shortDesc: 'Unlocks the Solar Station Shipyard slipway to assemble Colony Ships from Orbital Storage.',
       unlocks: ['Shipyard'],
-      parentTech: Object.freeze({ id: 'orbital_drop_pods', level: 1 }),
+      parentTechs: Object.freeze([Object.freeze({ id: 'orbital_drop_pods', level: 1 })]),
       requiresBuilding: { id: 'space_elevator', level: 1, count: 2 },
       requiresPlanets: null,
       maxLevel: 1,
@@ -586,8 +681,12 @@
 
   const TECH_TREE_INDEX = buildTechTreeIndex(TECH_DEFS);
   const TECH_ROOTS = TECH_TREE_INDEX.roots;
+  const TECH_PARENTS = TECH_TREE_INDEX.parents;
   const TECH_CHILDREN = TECH_TREE_INDEX.children;
+  const TECH_EDGES = TECH_TREE_INDEX.edges;
   const TECH_ORDER = TECH_TREE_INDEX.order;
+  const TECH_DEPTH = TECH_TREE_INDEX.depth;
+  const TECH_LAYERS = TECH_TREE_INDEX.layers;
 
   function resolveTechMap(stateOrTech) {
     if (!stateOrTech || typeof stateOrTech !== 'object') return null;
@@ -2488,24 +2587,37 @@
     return Object.keys(ensureTechBuilds(state)).length;
   }
 
-  function isTechParentMet(state, techId, unlockAll = false) {
+  function isTechParentsMet(state, techId, unlockAll = false) {
     const def = TECH_DEFS[techId];
     if (!def) return false;
     if (unlockAll) return true;
-    const parent = getNormalizedParentTech(def);
-    if (!parent) return true;
-    return getTechLevel(state, parent.id) >= parent.level;
+    const parents = getNormalizedParentTechs(def);
+    if (parents.length === 0) return true;
+    return parents.every((parent) => getTechLevel(state, parent.id) >= parent.level);
+  }
+
+  function isTechParentMet(state, techId, unlockAll = false) {
+    return isTechParentsMet(state, techId, unlockAll);
+  }
+
+  function isTechAnyParentMet(state, techId, unlockAll = false) {
+    const def = TECH_DEFS[techId];
+    if (!def) return false;
+    if (unlockAll) return true;
+    const parents = getNormalizedParentTechs(def);
+    if (parents.length === 0) return true;
+    return parents.some((parent) => getTechLevel(state, parent.id) >= parent.level);
   }
 
   function isTechPrereqMet(state, techId, unlockAll = false) {
     const def = TECH_DEFS[techId];
     if (!def) return false;
     if (unlockAll) return true;
-    if (!isTechParentMet(state, techId, false)) return false;
-    if (def.requiresBuilding) {
-      const reqCount = Math.max(1, Math.floor(Number(def.requiresBuilding.count) || 1));
-      const metCount = state.planets.filter((p) => (p.buildings[def.requiresBuilding.id] || 0) >= def.requiresBuilding.level).length;
-      if (metCount < reqCount) return false;
+    if (!isTechParentsMet(state, techId, false)) return false;
+    const buildingPrereqs = getNormalizedBuildingPrereqs(def);
+    for (const req of buildingPrereqs) {
+      const metCount = state.planets.filter((p) => (p.buildings[req.id] || 0) >= req.level).length;
+      if (metCount < req.count) return false;
     }
     if (Number.isFinite(def.requiresPlanets) && def.requiresPlanets > 0) {
       if (!Array.isArray(state.planets) || state.planets.length < def.requiresPlanets) return false;
@@ -3242,8 +3354,12 @@
     BUILDING_DEFS,
     STATION_BUILDING_DEFS,
     TECH_ROOTS,
+    TECH_PARENTS,
     TECH_CHILDREN,
+    TECH_EDGES,
     TECH_ORDER,
+    TECH_DEPTH,
+    TECH_LAYERS,
     TECH_DEFS,
     DEV_CHECKPOINTS,
     roundWhole,
@@ -3324,7 +3440,10 @@
     getStationBuildingCost,
     getStationBuildingDuration,
     canAfford,
+    buildTechTreeIndex,
+    getNormalizedParentTechs,
     getNormalizedParentTech,
+    getNormalizedBuildingPrereqs,
     getTechLevel,
     isTechUnlocked,
     isTechMaxed,
@@ -3332,7 +3451,9 @@
     getTechModifiers,
     getMaxConcurrentResearch,
     getActiveResearchCount,
+    isTechParentsMet,
     isTechParentMet,
+    isTechAnyParentMet,
     isBuildingUnlocked,
     isStationBuildingUnlocked,
     canUpgradeBuilding,

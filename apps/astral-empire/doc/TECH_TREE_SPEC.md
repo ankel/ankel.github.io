@@ -1,14 +1,14 @@
 # Technology Tree & Repeatable Research Specification
 
-> **Status:** Phase 1 Implemented (branching tree engine, generic triangular `+25%/Lv` building scaling, `30s` duration / whole-number rounding, `silicate_extraction` → `{ storage_logistics, volatiles }` split, configurable concurrency with default `1`, and responsive desktop SVG / mobile indented UI). Extends [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
+> **Status:** Full DAG + 2D Map UI Implemented (multi-parent `parentTechs` DAG with diamond convergence `storage_logistics` + `volatiles` → `space_elevator`, Kahn's topological sort + barycenter `TECH_LAYERS`, generic triangular `+25%/Lv` building scaling, `30s` duration / nearest-whole rounding, collapsed muted finite researched nodes, configurable concurrency default `1`, and unified desktop/mobile 2D pannable SVG map viewport). Extends [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
 
 ---
 
 ## 1. Goals & Locked Design Decisions
 
-1. **Real Branching Tree ($1 \to N$ Descendants):**
-   - Replace the 1D linear chain (`TECH_ORDER` rendered top-to-bottom) with a true rooted tree where completing one technology node can unlock **multiple child branches** simultaneously.
-   - Store parent pointers on child definitions (`parentTech: { id, level } | null`) and derive `TECH_CHILDREN` + topological depth once at engine load.
+1. **Full Directed Acyclic Graph (`N → M` Prerequisites & Descendants):**
+   - Replace the 1D linear chain (`TECH_ORDER` rendered top-to-bottom) with a full DAG where a node can branch into multiple descendants **and** converge multiple parent tech prerequisites (e.g., `space_elevator` requires both `storage_logistics` and `volatiles`).
+   - Store parent arrays on child definitions (`parentTechs: [{ id, level }, ...]`, with backward-compatible fallback for single `parentTech` / `requiresTech`) and derive `TECH_ROOTS`, `TECH_PARENTS`, `TECH_CHILDREN`, `TECH_EDGES`, Kahn topological `TECH_ORDER`, longest-path `TECH_DEPTH`, and barycenter-ordered `TECH_LAYERS` once at engine load.
 2. **Unified Level-Based Tech Model (One-Off + Repeatable):**
    - Every tech node tracks an integer level `0..maxLevel` in `state.tech[techId]` (replacing boolean `true / false`), mirroring building levels:
      - **One-off unlock nodes:** `maxLevel: 1` (`0` = unresearched, `1` = researched).
@@ -169,11 +169,13 @@ const TECH_DEFS = {
 };
 ```
 
-- **Backward-compatible `parentTech` normalization:** Accept `parentTech: null | 'tech_id' | { id: 'tech_id', level: 1 }` (and treat legacy `requiresTech: 'tech_id'` as `{ id: 'tech_id', level: 1 }` if needed) via a small `getNormalizedParentTech(def)` helper.
-- **Precomputed Tree Topology (`buildTechTreeIndex(TECH_DEFS)`):**
-  - `TECH_ROOTS`: ordered list of tech IDs where `parentTech === null`.
-  - `TECH_CHILDREN`: `{ [techId]: string[] }` mapping each parent ID to its direct children in definition order.
-  - `TECH_ORDER`: deterministic BFS/DFS topological order derived from `TECH_ROOTS` and `TECH_CHILDREN` (asserting `TECH_ORDER.length === Object.keys(TECH_DEFS).length` so cycles or orphan `parentTech` typos fail fast in unit tests).
+- **Backward-compatible `parentTechs` normalization:** Accept `parentTechs: Array<'tech_id' | { id: 'tech_id', level: 1 }>` (falling back to single `parentTech` / `requiresTech`) via `getNormalizedParentTechs(def)`, with `getNormalizedParentTech(def)` retained as a compatibility wrapper returning the first parent. `getNormalizedBuildingPrereqs(def)` likewise accepts a single object or array for `requiresBuilding`.
+- **Precomputed DAG Topology (`buildTechTreeIndex(TECH_DEFS)`):**
+  - `TECH_ROOTS`: ordered list of tech IDs where `parents[id].length === 0`.
+  - `TECH_PARENTS` / `TECH_CHILDREN` / `TECH_EDGES`: frozen incoming parents, deduplicated outgoing children, and flat `{ from, to, level }` edge list.
+  - `TECH_ORDER`: Kahn's algorithm topological order (throws on missing parent refs or cycles, including cycles beneath valid roots).
+  - `TECH_DEPTH` & `TECH_LAYERS`: longest-path depth per node and barycenter-ordered horizontal layer arrays used by the unified map renderer.
+- **Multi-parent gating:** `isTechParentsMet(state, id)` (aliased by `isTechParentMet`) requires **all** parent techs to meet their required level (e.g., `space_elevator` requires both `storage_logistics` and `volatiles`), while `isTechAnyParentMet(state, id)` drives 1-hop DAG frontier visibility when at least one parent is unlocked.
 
 ### 3.2 State Representation & Save `v2` Compatibility
 
@@ -292,42 +294,34 @@ Inside `#techPanelContent` (within the `1040px` [`.command-card`](../style.css#L
    <div class="tech-tree-header">
      <span class="tech-lab-pill">Research Lab • 0 / 1 Active</span>
    </div>
-   <div class="tech-tree-viewport">
-     <svg class="tech-tree-svg" aria-hidden="true"></svg>
-     <div class="tech-tree-roots">
-       <div class="tech-subtree" data-subtree-id="silicate_extraction">
-         <article class="tech-node is-researched" data-tech-id="silicate_extraction">…</article>
-         <div class="tech-children">
-           <div class="tech-subtree" data-subtree-id="storage_logistics">
-             <article class="tech-node is-available" data-tech-id="storage_logistics">…</article>
-           </div>
-           <div class="tech-subtree" data-subtree-id="volatiles">
-             <article class="tech-node is-locked-frontier" data-tech-id="volatiles">…</article>
-           </div>
+   <div class="tech-dag-frame">
+     <div class="tech-dag-viewport" role="region" aria-label="Technology tree map" tabindex="0">
+       <div class="tech-dag-canvas">
+         <svg class="tech-tree-svg" aria-hidden="true"></svg>
+         <div class="tech-dag-layers">
+           <div class="tech-dag-layer" data-depth="0">…</div>
+           <div class="tech-dag-layer" data-depth="1">…</div>
+           <div class="tech-dag-layer" data-depth="2">…</div>
          </div>
        </div>
      </div>
+     <div class="tech-dag-edge-hints" aria-hidden="true"></div>
    </div>
    ```
-2. **Desktop (`> 720px`):**
-   - `.tech-tree-viewport`: `position: relative; overflow-x: auto; padding-bottom: 8px;`
-   - `.tech-subtree`: `display: flex; flex-direction: column; align-items: center; gap: 28px;`
-   - `.tech-children`: `display: flex; flex-direction: row; align-items: flex-start; justify-content: center; gap: 18px;`
-   - `.tech-node`: compact vertical card (`width: 260px–300px`) so `2–3` sibling branches fit comfortably side-by-side inside `1040px` without horizontal scroll, and `4+` branches scroll smoothly.
-   - `<svg class="tech-tree-svg">`: positioned `inset: 0; pointer-events: none;`, drawing orthogonal rounded-elbow `<path>` connectors from each parent `.tech-node` bottom-center to each visible child `.tech-node` top-center via a lightweight `drawTechTreeConnectors()` helper invoked on `renderTechPanel()` and `ResizeObserver`.
-3. **Mobile (`<= 720px`):**
-   - Hide `.tech-tree-svg` (`display: none`).
-   - `.tech-subtree`: `align-items: stretch; gap: 10px;`
-   - `.tech-children`: `flex-direction: column; padding-left: 16px; margin-left: 10px; border-left: 2px solid rgba(148, 163, 184, 0.28); gap: 10px;`
-   - `.tech-node`: `width: 100%`. Zero horizontal panning required on phones, using the exact same DOM.
+2. **Unified Desktop & Mobile 2D Map (`> 720px` and `<= 720px`):**
+   - Renders the exact same layered DAG and SVG connectors on **both desktop and mobile** (`.tech-tree-svg` is never hidden on small screens).
+   - `.tech-dag-viewport` supports native 2D scrolling (`overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain`) on touch devices plus mouse drag-to-pan on desktop (4px drag threshold, ignoring interactive controls) and a **`Center Map`** button in `.tech-tree-header`.
+   - `.tech-dag-edge-hints` draws subtle 4-direction scrollability affordance gradients driven by `.can-scroll-top/bottom/left/right` classes toggled on scroll/resize.
+   - Desktop cards use `inline-size: 256px` (`gap: 24px` horizontal, `40px` vertical); mobile cards tighten to `inline-size: 216px` (`gap: 16px` horizontal, `34px` vertical) so diamond merges read clearly inside a compact pannable map frame without causing outer page overflow.
+   - `<svg class="tech-tree-svg">` routes every visible edge in `TECH_EDGES`: spreading exit/entry ports when fan-out/fan-in > 1, using orthogonal rounded elbows for adjacent layers and curved cubic Beziers when spanning multiple layers, sorted by priority (`is-locked` → `is-researched` → `is-satisfied` → `is-available`).
 
 ### 5.2 Fog-of-War Frontier & Repeatable Node States
 
-Replace the single bottom `nextLocked` `.tech-hint-box` (which only worked when at most one locked tech existed next in `TECH_ORDER`) with **1-hop frontier visibility**:
+Replace the single bottom `nextLocked` `.tech-hint-box` with **1-hop DAG frontier visibility**:
 - **Before `ferrite_miner >= 3` (no root unlocked yet):** Keep the existing top-level `.tech-hint-box` (`"Upgrade Ferrite Miner to Lv 3 (best: Lv X) to unlock the first technology."`).
-- **Once a parent node reaches `level >= 1`:** Render all of its direct children:
+- **Once any parent node reaches its required level (`isTechAnyParentMet`):** Render the child node in its `TECH_DEPTH` layer:
   - **Available (`isTechPrereqMet === true`):** Blue-bordered `.is-available` card with active **`Research (Xm Ys)`** button (or disabled with `"Research slot busy"` when another node is researching and `activeCount >= maxConcurrent`).
-  - **1-Hop Frontier Locked (`parentTech` met, secondary building/planet gate unmet):** Muted dashed `.is-locked-frontier` card showing the node title, description, and red/amber prerequisite line (e.g. `"Requires: Silicate Extractor Lv 3 (best: Lv 1)"`), hiding deeper grandchildren until this child is researched.
+  - **1-Hop Frontier Locked (`isTechAnyParentMet` true, remaining parent tech/building/planet gate unmet):** Muted dashed `.is-locked-frontier` card showing the node title, description, and per-item prerequisite list (`getTechPrereqItems(def)` marking met vs unmet parent techs, buildings, and colonies).
   - **Completed Finite Researched (`Number.isFinite(maxLevel)` and `level >= maxLevel`):** Collapsed compact, muted/grayed-out title-only node (`.tech-node.is-researched.is-collapsed`) omitting description, status pill, prereq text, and `Unlocked:` footer (with screen-reader-only status text).
   - **Repeatable Node (`maxLevel > 1`):** Stays expanded as a cyan/indigo `.is-repeatable` card with **`Lv N`** badge, **`Bonus: +X% → +Y%`** preview line, and **`Research Lv N+1 (Xm Ys)`** button; infinite techs (`maxLevel: Infinity`) never collapse (only finite `maxLevel` nodes collapse when maxed).
 

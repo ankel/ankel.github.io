@@ -896,9 +896,16 @@ input:focus-visible,
 .tech-tree-header {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.tech-recenter-btn {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  min-block-size: 32px;
 }
 
 .tech-lab-pill {
@@ -911,6 +918,7 @@ input:focus-visible,
   color: #93c5fd;
   background: rgba(37, 99, 235, 0.2);
   border: 1px solid rgba(96, 165, 250, 0.42);
+  margin-inline-start: auto;
 }
 
 .tech-lab-pill.is-busy {
@@ -929,19 +937,81 @@ input:focus-visible,
   text-align: center;
 }
 
-.tech-tree-viewport {
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding: 4px 2px 10px;
+.tech-dag-frame {
+  --edge-top: 0;
+  --edge-bottom: 0;
+  --edge-left: 0;
+  --edge-right: 0;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: var(--radius-panel);
+  background: rgba(2, 6, 23, 0.36);
 }
 
-.tech-tree-canvas {
+.tech-dag-frame.can-scroll-top {
+  --edge-top: 1;
+}
+
+.tech-dag-frame.can-scroll-bottom {
+  --edge-bottom: 1;
+}
+
+.tech-dag-frame.can-scroll-left {
+  --edge-left: 1;
+}
+
+.tech-dag-frame.can-scroll-right {
+  --edge-right: 1;
+}
+
+.tech-dag-edge-hints {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  border-radius: inherit;
+  background:
+    linear-gradient(to bottom, rgba(2, 6, 23, calc(0.68 * var(--edge-top))), transparent 24px),
+    linear-gradient(to top, rgba(2, 6, 23, calc(0.68 * var(--edge-bottom))), transparent 24px),
+    linear-gradient(to right, rgba(2, 6, 23, calc(0.68 * var(--edge-left))), transparent 24px),
+    linear-gradient(to left, rgba(2, 6, 23, calc(0.68 * var(--edge-right))), transparent 24px);
+}
+
+.tech-dag-viewport {
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  max-block-size: min(66dvh, 620px);
+  min-block-size: 240px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  cursor: grab;
+  border-radius: inherit;
+}
+
+.tech-dag-viewport.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.tech-dag-viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tech-dag-canvas {
   position: relative;
   inline-size: max-content;
   min-inline-size: 100%;
+  min-block-size: 100%;
   display: flex;
-  justify-content: safe center;
-  padding: 2px 4px;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 24px 24px;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 .tech-tree-svg {
@@ -963,46 +1033,45 @@ input:focus-visible,
   stroke: rgba(148, 163, 184, 0.48);
 }
 
+.tech-edge.is-satisfied {
+  stroke: rgba(96, 165, 250, 0.56);
+}
+
 .tech-edge.is-available {
-  stroke: rgba(96, 165, 250, 0.72);
+  stroke: rgba(96, 165, 250, 0.82);
 }
 
 .tech-edge.is-locked {
-  stroke: rgba(148, 163, 184, 0.38);
+  stroke: rgba(148, 163, 184, 0.36);
   stroke-dasharray: 5 5;
 }
 
-.tech-tree-roots,
-.tech-children {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  justify-content: safe center;
-}
-
-.tech-tree-roots {
+.tech-dag-layers {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 40px;
+}
+
+.tech-dag-layer {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
   gap: 24px;
 }
 
-.tech-children {
-  gap: 18px;
-}
-
-.tech-subtree {
+.tech-prereq-list {
   display: flex;
   flex-direction: column;
-  align-items: safe center;
-  gap: 32px;
-  min-inline-size: 0;
+  gap: 3px;
 }
 
 .tech-node {
-  inline-size: 272px;
+  inline-size: 256px;
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
@@ -1022,7 +1091,7 @@ input:focus-visible,
 
 .tech-node.is-researched.is-collapsed {
   inline-size: auto;
-  max-inline-size: 272px;
+  max-inline-size: 256px;
   padding: 8px 14px;
   gap: 0;
   border-radius: var(--radius-sm);
@@ -2439,46 +2508,31 @@ html.is-reordering-drag * {
   .cost-list {
     justify-content: flex-start;
   }
-  .tech-tree-viewport {
-    overflow-x: visible;
-    padding: 0;
+  .tech-dag-viewport {
+    max-block-size: min(62dvh, 520px);
+    min-block-size: 280px;
   }
-  .tech-tree-canvas {
-    inline-size: 100%;
-    min-inline-size: 0;
-    display: block;
-    padding: 0;
+  .tech-dag-canvas {
+    padding: 16px 18px 20px;
   }
-  .tech-tree-svg {
-    display: none;
+  .tech-dag-layers {
+    gap: 34px;
   }
-  .tech-tree-roots {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  .tech-subtree {
-    align-items: stretch;
-    gap: 10px;
-  }
-  .tech-children {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    padding-inline-start: 14px;
-    margin-inline-start: 10px;
-    border-inline-start: 2px solid rgba(148, 163, 184, 0.28);
+  .tech-dag-layer {
+    gap: 16px;
   }
   .tech-node {
-    inline-size: 100%;
+    inline-size: 216px;
+    padding: 12px 13px;
+    gap: 10px;
   }
   .tech-node.is-researched.is-collapsed {
-    inline-size: 100%;
-    max-inline-size: none;
-    padding: 8px 12px;
+    inline-size: auto;
+    max-inline-size: 216px;
+    padding: 7px 12px;
   }
   .tech-node.is-researched.is-collapsed .tech-title {
-    text-align: start;
+    text-align: center;
   }
   .tech-action {
     align-items: stretch;
@@ -2536,5 +2590,11 @@ html.is-reordering-drag * {
   }
   .storage-resources-viewport.more-end {
     --fade-end: var(--fade-size);
+  }
+}
+
+@media (pointer: coarse) {
+  .tech-recenter-btn {
+    min-block-size: 36px;
   }
 }

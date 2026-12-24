@@ -206,6 +206,7 @@
   let activeSolarSubtab = 'station';
   let techTreeResizeObserver = null;
   let techTreeDrawRaf = null;
+  let techMapScrollState = null;
 
   const UI_TICK_INTERVAL_MS = 1000;
   const MIN_UI_TICK_INTERVAL_MS = 100;
@@ -2628,31 +2629,162 @@
     return count;
   }
 
-  function formatTechPrereqInfo(def) {
-    if (def.requiresBuilding) {
-      const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
-      const reqCount = def.requiresBuilding.count || 1;
-      if (reqCount > 1) {
-        const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
-        return {
-          met: curCount >= reqCount,
-          text: `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount})`
-        };
+  function getTechPrereqItems(def) {
+    const items = [];
+    const parents = Engine.getNormalizedParentTechs(def);
+    const anyParentUnmet = parents.some((p) => Engine.getTechLevel(state, p.id) < p.level);
+    if (parents.length > 1 || anyParentUnmet || parents.some((p) => p.level > 1)) {
+      for (const p of parents) {
+        const pDef = Engine.TECH_DEFS[p.id];
+        if (!pDef) continue;
+        const curLv = Engine.getTechLevel(state, p.id);
+        const met = isUnlockAll || curLv >= p.level;
+        let text;
+        if (p.level > 1) {
+          text = `Requires: ${pDef.name} Lv ${p.level} (Lv ${curLv})`;
+        } else if (met) {
+          text = `Tech: ${pDef.name} ✓`;
+        } else {
+          text = `Requires: ${pDef.name}`;
+        }
+        items.push({ met, text });
       }
-      const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
-      return {
-        met: currentLv >= def.requiresBuilding.level,
-        text: `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} (best: Lv ${currentLv})`
-      };
     }
+
+    const buildingPrereqs = Engine.getNormalizedBuildingPrereqs(def);
+    for (const req of buildingPrereqs) {
+      const reqBuilding = Engine.BUILDING_DEFS[req.id];
+      if (!reqBuilding) continue;
+      if (req.count > 1) {
+        const curCount = countPlanetsWithBuilding(req.id, req.level);
+        items.push({
+          met: curCount >= req.count,
+          text: `Requires: ${reqBuilding.name} Lv ${req.level} on ${req.count} planets (current: ${curCount})`
+        });
+      } else {
+        const currentLv = getMaxBuildingLevel(req.id);
+        items.push({
+          met: currentLv >= req.level,
+          text: `Requires: ${reqBuilding.name} Lv ${req.level} (best: Lv ${currentLv})`
+        });
+      }
+    }
+
     if (def.requiresPlanets) {
       const count = state.planets.length;
-      return {
+      items.push({
         met: count >= def.requiresPlanets,
         text: `Requires: ${def.requiresPlanets} colonized planets (current: ${count})`
-      };
+      });
     }
-    return { met: true, text: 'Prerequisites met' };
+    return items;
+  }
+
+  function updateTechMapScrollAffordances(frame, viewport) {
+    if (!frame || !viewport) return;
+    if (viewport.clientWidth === 0 || viewport.clientHeight === 0) {
+      frame.classList.remove('can-scroll-top', 'can-scroll-bottom', 'can-scroll-left', 'can-scroll-right');
+      return;
+    }
+    frame.classList.toggle('can-scroll-top', viewport.scrollTop > 2);
+    frame.classList.toggle('can-scroll-bottom', viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 2);
+    frame.classList.toggle('can-scroll-left', viewport.scrollLeft > 2);
+    frame.classList.toggle('can-scroll-right', viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 2);
+  }
+
+  function centerTechMap(viewport, opts = {}) {
+    if (!viewport || viewport.clientWidth === 0) return;
+    const smooth = Boolean(opts.smooth) && !(reducedMotionQuery && reducedMotionQuery.matches);
+    const maxLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+    const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    let targetLeft = maxLeft / 2;
+    let targetTop = 0;
+
+    const focusNode =
+      viewport.querySelector('.tech-node.is-researching') ||
+      viewport.querySelector('.tech-node.is-available') ||
+      viewport.querySelector('.tech-node.is-locked-frontier') ||
+      viewport.querySelector('.tech-node');
+
+    if (focusNode) {
+      const vpRect = viewport.getBoundingClientRect();
+      const nodeRect = focusNode.getBoundingClientRect();
+      const nodeCenterX = viewport.scrollLeft + (nodeRect.left - vpRect.left) + nodeRect.width / 2;
+      const nodeCenterY = viewport.scrollTop + (nodeRect.top - vpRect.top) + nodeRect.height / 2;
+      targetLeft = Math.max(0, Math.min(maxLeft, nodeCenterX - viewport.clientWidth / 2));
+      targetTop = Math.max(0, Math.min(maxTop, nodeCenterY - viewport.clientHeight / 2));
+    }
+
+    if (typeof viewport.scrollTo === 'function') {
+      viewport.scrollTo({ left: targetLeft, top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      viewport.scrollLeft = targetLeft;
+      viewport.scrollTop = targetTop;
+    }
+    techMapScrollState = { left: targetLeft, top: targetTop };
+    const frame = viewport.closest('.tech-dag-frame');
+    if (frame) updateTechMapScrollAffordances(frame, viewport);
+  }
+
+  function bindTechMapInteractions(frame, viewport) {
+    viewport.addEventListener('scroll', () => {
+      if (viewport.clientWidth > 0) {
+        techMapScrollState = { left: viewport.scrollLeft, top: viewport.scrollTop };
+      }
+      updateTechMapScrollAffordances(frame, viewport);
+    }, { passive: true });
+
+    let dragState = null;
+    viewport.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
+      dragState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startLeft: viewport.scrollLeft,
+        startTop: viewport.scrollTop,
+        dragging: false
+      };
+    });
+
+    viewport.addEventListener('pointermove', (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const dx = e.clientX - dragState.startX;
+      const dy = e.clientY - dragState.startY;
+      if (!dragState.dragging) {
+        if (Math.hypot(dx, dy) < 4) return;
+        dragState.dragging = true;
+        viewport.classList.add('is-dragging');
+        try {
+          viewport.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+      viewport.scrollLeft = dragState.startLeft - dx;
+      viewport.scrollTop = dragState.startTop - dy;
+    });
+
+    const endDrag = (e) => {
+      if (!dragState || (e && e.pointerId !== dragState.pointerId)) return;
+      const wasDragging = dragState.dragging;
+      const pointerId = dragState.pointerId;
+      dragState = null;
+      if (wasDragging) {
+        viewport.classList.remove('is-dragging');
+        try {
+          if (viewport.hasPointerCapture && viewport.hasPointerCapture(pointerId)) {
+            viewport.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    viewport.addEventListener('pointerup', endDrag);
+    viewport.addEventListener('pointercancel', endDrag);
   }
 
   function scheduleTechTreeConnectors() {
@@ -2662,21 +2794,20 @@
     techTreeDrawRaf = requestAnimationFrame(() => {
       techTreeDrawRaf = null;
       drawTechTreeConnectors();
+      const frame = dom.techPanelContent.querySelector('.tech-dag-frame');
+      const viewport = frame ? frame.querySelector('.tech-dag-viewport') : null;
+      if (frame && viewport) {
+        updateTechMapScrollAffordances(frame, viewport);
+      }
     });
   }
 
   function drawTechTreeConnectors() {
     const techPanel = document.getElementById('panel-tech');
     if (!techPanel || techPanel.hidden) return;
-    const canvas = dom.techPanelContent.querySelector('.tech-tree-canvas');
+    const canvas = dom.techPanelContent.querySelector('.tech-dag-canvas');
     const svg = canvas ? canvas.querySelector('.tech-tree-svg') : null;
-    if (!canvas || !svg) return;
-
-    const isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
-    if (isMobile || canvas.offsetWidth === 0 || canvas.offsetHeight === 0) {
-      svg.innerHTML = '';
-      return;
-    }
+    if (!canvas || !svg || canvas.offsetWidth === 0 || canvas.offsetHeight === 0) return;
 
     const width = Math.ceil(canvas.offsetWidth);
     const height = Math.ceil(canvas.offsetHeight);
@@ -2686,59 +2817,120 @@
 
     const canvasRect = canvas.getBoundingClientRect();
     const activeTechs = state.activeTechBuilds || {};
-    const svgNs = 'http://www.w3.org/2000/svg';
-    const frag = document.createDocumentFragment();
-
-    const subtrees = canvas.querySelectorAll('.tech-subtree');
-    subtrees.forEach((subtree) => {
-      const parentNode = subtree.querySelector(':scope > .tech-node');
-      const childList = subtree.querySelector(':scope > .tech-children');
-      if (!parentNode || !childList) return;
-      const pRect = parentNode.getBoundingClientRect();
-      const x1 = pRect.left - canvasRect.left + pRect.width / 2;
-      const y1 = pRect.bottom - canvasRect.top;
-
-      const childSubtrees = childList.querySelectorAll(':scope > .tech-subtree');
-      childSubtrees.forEach((childSubtree) => {
-        const childNode = childSubtree.querySelector(':scope > .tech-node');
-        if (!childNode) return;
-        const cId = childNode.dataset.techId;
-        const cRect = childNode.getBoundingClientRect();
-        const x2 = cRect.left - canvasRect.left + cRect.width / 2;
-        const y2 = cRect.top - canvasRect.top;
-        const midY = y1 + (y2 - y1) / 2;
-
-        let d;
-        const dx = x2 - x1;
-        if (Math.abs(dx) < 2) {
-          d = `M ${x1} ${y1} L ${x2} ${y2}`;
-        } else {
-          const r = Math.min(8, Math.abs(dx) / 2, Math.abs(y2 - y1) / 4);
-          const dir = dx > 0 ? 1 : -1;
-          d = [
-            `M ${x1} ${y1}`,
-            `L ${x1} ${midY - r}`,
-            `Q ${x1} ${midY} ${x1 + dir * r} ${midY}`,
-            `L ${x2 - dir * r} ${midY}`,
-            `Q ${x2} ${midY} ${x2} ${midY + r}`,
-            `L ${x2} ${y2}`
-          ].join(' ');
-        }
-
-        const path = document.createElementNS(svgNs, 'path');
-        const cDef = Engine.TECH_DEFS[cId];
-        const cLevel = Engine.getTechLevel(state, cId);
-        const cActive = Boolean(activeTechs[cId]);
-        const cPrereqMet = Engine.isTechPrereqMet(state, cId, isUnlockAll);
-        const cCollapsed = Boolean(cDef && Number.isFinite(cDef.maxLevel) && cLevel >= cDef.maxLevel);
-        let edgeClass = 'is-locked';
-        if (cCollapsed) edgeClass = 'is-researched';
-        else if (cLevel >= 1 || cActive || cPrereqMet) edgeClass = 'is-available';
-        path.setAttribute('class', `tech-edge ${edgeClass}`);
-        path.setAttribute('d', d);
-        frag.appendChild(path);
-      });
+    const rectMap = {};
+    canvas.querySelectorAll('.tech-node[data-tech-id]').forEach((node) => {
+      const r = node.getBoundingClientRect();
+      const left = r.left - canvasRect.left;
+      const top = r.top - canvasRect.top;
+      rectMap[node.dataset.techId] = {
+        left,
+        top,
+        right: left + r.width,
+        bottom: top + r.height,
+        width: r.width,
+        height: r.height,
+        cx: left + r.width / 2
+      };
     });
+
+    const visibleEdges = Engine.TECH_EDGES.filter((edge) => rectMap[edge.from] && rectMap[edge.to]);
+    const outMap = {};
+    const inMap = {};
+    for (const edge of visibleEdges) {
+      if (!outMap[edge.from]) outMap[edge.from] = [];
+      outMap[edge.from].push(edge);
+      if (!inMap[edge.to]) inMap[edge.to] = [];
+      inMap[edge.to].push(edge);
+    }
+    for (const key of Object.keys(outMap)) {
+      outMap[key].sort((a, b) => rectMap[a.to].cx - rectMap[b.to].cx);
+    }
+    for (const key of Object.keys(inMap)) {
+      inMap[key].sort((a, b) => rectMap[a.from].cx - rectMap[b.from].cx);
+    }
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const rendered = visibleEdges.map((edge) => {
+      const pRect = rectMap[edge.from];
+      const cRect = rectMap[edge.to];
+      const outList = outMap[edge.from];
+      const inList = inMap[edge.to];
+      const outIdx = outList.indexOf(edge);
+      const inIdx = inList.indexOf(edge);
+
+      let sx = pRect.cx;
+      if (outList.length > 1) {
+        const spacing = Math.min(16, (pRect.width * 0.4) / (outList.length - 1));
+        sx = pRect.cx + (outIdx - (outList.length - 1) / 2) * spacing;
+      }
+      const sy = pRect.bottom;
+
+      let tx = cRect.cx;
+      if (inList.length > 1) {
+        const spacing = Math.min(18, (cRect.width * 0.45) / (inList.length - 1));
+        tx = cRect.cx + (inIdx - (inList.length - 1) / 2) * spacing;
+      }
+      const ty = cRect.top;
+
+      const parentMet = isUnlockAll || Engine.getTechLevel(state, edge.from) >= edge.level;
+      const childDef = Engine.TECH_DEFS[edge.to];
+      const childLevel = Engine.getTechLevel(state, edge.to);
+      const childActive = Boolean(activeTechs[edge.to]);
+      const childPrereqMet = Engine.isTechPrereqMet(state, edge.to, isUnlockAll);
+      const childCollapsed = Boolean(childDef && Number.isFinite(childDef.maxLevel) && childLevel >= childDef.maxLevel);
+
+      let edgeClass = 'is-locked';
+      let priority = 0;
+      if (childCollapsed) {
+        edgeClass = 'is-researched';
+        priority = 1;
+      } else if (!parentMet) {
+        edgeClass = 'is-locked';
+        priority = 0;
+      } else if (childLevel >= 1 || childActive || childPrereqMet) {
+        edgeClass = 'is-available';
+        priority = 3;
+      } else {
+        edgeClass = 'is-satisfied';
+        priority = 2;
+      }
+
+      const layerSpan = (Engine.TECH_DEPTH[edge.to] || 0) - (Engine.TECH_DEPTH[edge.from] || 0);
+      let d;
+      if (layerSpan > 1) {
+        const bow = Math.abs(tx - sx) < 28 ? (sx <= width / 2 ? -36 : 36) : 0;
+        const c1y = sy + (ty - sy) * 0.35;
+        const c2y = sy + (ty - sy) * 0.65;
+        d = `M ${sx} ${sy} C ${sx + bow} ${c1y}, ${tx + bow} ${c2y}, ${tx} ${ty}`;
+      } else if (Math.abs(tx - sx) < 2) {
+        d = `M ${sx} ${sy} L ${tx} ${ty}`;
+      } else {
+        const midY = inList.length > 1
+          ? Math.max(sy + 12, ty - 18)
+          : Math.min(ty - 12, sy + Math.max(12, Math.min(20, (ty - sy) / 2)));
+        const r = Math.max(0, Math.min(8, Math.abs(tx - sx) / 2, (midY - sy) / 2, (ty - midY) / 2));
+        const dir = tx > sx ? 1 : -1;
+        d = [
+          `M ${sx} ${sy}`,
+          `L ${sx} ${midY - r}`,
+          `Q ${sx} ${midY} ${sx + dir * r} ${midY}`,
+          `L ${tx - dir * r} ${midY}`,
+          `Q ${tx} ${midY} ${tx} ${midY + r}`,
+          `L ${tx} ${ty}`
+        ].join(' ');
+      }
+
+      return { d, edgeClass, priority };
+    });
+
+    rendered.sort((a, b) => a.priority - b.priority);
+    const frag = document.createDocumentFragment();
+    for (const item of rendered) {
+      const path = document.createElementNS(svgNs, 'path');
+      path.setAttribute('class', `tech-edge ${item.edgeClass}`);
+      path.setAttribute('d', item.d);
+      frag.appendChild(path);
+    }
 
     svg.innerHTML = '';
     svg.appendChild(frag);
@@ -2826,12 +3018,17 @@
       info.appendChild(bonusEl);
     }
 
-    const prereqInfo = formatTechPrereqInfo(def);
-    const prereq = document.createElement('span');
-    prereq.className = `tech-prereq${prereqInfo.met ? ' is-met' : ''}`;
-    prereq.textContent = prereqInfo.text;
-    if (!maxed || def.requiresBuilding || def.requiresPlanets) {
-      info.appendChild(prereq);
+    const prereqItems = getTechPrereqItems(def);
+    if (prereqItems.length > 0) {
+      const prereqList = document.createElement('div');
+      prereqList.className = 'tech-prereq-list';
+      for (const item of prereqItems) {
+        const prereq = document.createElement('span');
+        prereq.className = `tech-prereq${item.met ? ' is-met' : ''}`;
+        prereq.textContent = item.text;
+        prereqList.appendChild(prereq);
+      }
+      info.appendChild(prereqList);
     }
 
     const action = document.createElement('div');
@@ -2920,30 +3117,6 @@
     return node;
   }
 
-  function renderTechSubtree(techId, activeTechs, slotFull) {
-    const li = document.createElement('li');
-    li.className = 'tech-subtree';
-    li.dataset.subtreeId = techId;
-    li.appendChild(createTechNodeCard(techId, activeTechs, slotFull));
-
-    const childIds = (Engine.TECH_CHILDREN[techId] || []).filter((cId) =>
-      isUnlockAll ||
-      Engine.getTechLevel(state, cId) >= 1 ||
-      Boolean(activeTechs[cId]) ||
-      Engine.isTechParentMet(state, cId, false)
-    );
-    if (childIds.length > 0) {
-      const childrenList = document.createElement('ul');
-      childrenList.className = 'tech-children';
-      childrenList.setAttribute('role', 'list');
-      for (const cId of childIds) {
-        childrenList.appendChild(renderTechSubtree(cId, activeTechs, slotFull));
-      }
-      li.appendChild(childrenList);
-    }
-    return li;
-  }
-
   function renderTechPanel() {
     if (techTreeResizeObserver) {
       techTreeResizeObserver.disconnect();
@@ -2952,6 +3125,11 @@
     if (techTreeDrawRaf !== null) {
       cancelAnimationFrame(techTreeDrawRaf);
       techTreeDrawRaf = null;
+    }
+
+    const prevViewport = dom.techPanelContent.querySelector('.tech-dag-viewport');
+    if (prevViewport && prevViewport.clientWidth > 0) {
+      techMapScrollState = { left: prevViewport.scrollLeft, top: prevViewport.scrollTop };
     }
 
     const hadFocusInside = dom.techPanelContent.contains(document.activeElement);
@@ -2967,58 +3145,113 @@
     const maxConcurrent = Engine.getMaxConcurrentResearch(state);
     const slotFull = activeCount >= maxConcurrent;
 
+    const visibleSet = new Set();
+    for (const id of Engine.TECH_ORDER) {
+      const parents = Engine.TECH_PARENTS[id] || [];
+      const isVisible =
+        isUnlockAll ||
+        Engine.getTechLevel(state, id) >= 1 ||
+        Boolean(activeTechs[id]) ||
+        (parents.length === 0
+          ? Engine.isTechPrereqMet(state, id, false)
+          : Engine.isTechAnyParentMet(state, id, false));
+      if (isVisible) visibleSet.add(id);
+    }
+
     const header = document.createElement('div');
     header.className = 'tech-tree-header';
     const labPill = document.createElement('span');
     labPill.className = `tech-lab-pill${slotFull ? ' is-busy' : ''}`;
     labPill.textContent = `Research Lab • ${activeCount} / ${maxConcurrent} Active`;
-    header.appendChild(labPill);
-    dom.techPanelContent.appendChild(header);
 
-    const visibleRoots = Engine.TECH_ROOTS.filter((rootId) =>
-      isUnlockAll ||
-      Engine.getTechLevel(state, rootId) >= 1 ||
-      Boolean(activeTechs[rootId]) ||
-      Engine.isTechPrereqMet(state, rootId, false)
-    );
-
-    if (visibleRoots.length > 0) {
+    if (visibleSet.size > 0) {
+      const frame = document.createElement('div');
+      frame.className = 'tech-dag-frame';
       const viewport = document.createElement('div');
-      viewport.className = 'tech-tree-viewport';
+      viewport.className = 'tech-dag-viewport';
+      viewport.setAttribute('role', 'region');
+      viewport.setAttribute('aria-label', 'Technology tree map');
+      viewport.tabIndex = 0;
+
       const canvas = document.createElement('div');
-      canvas.className = 'tech-tree-canvas';
+      canvas.className = 'tech-dag-canvas';
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', 'tech-tree-svg');
       svg.setAttribute('aria-hidden', 'true');
-      const rootsList = document.createElement('ul');
-      rootsList.className = 'tech-tree-roots';
-      rootsList.setAttribute('role', 'list');
+      const layersWrap = document.createElement('div');
+      layersWrap.className = 'tech-dag-layers';
 
-      for (const rootId of visibleRoots) {
-        rootsList.appendChild(renderTechSubtree(rootId, activeTechs, slotFull));
-      }
+      Engine.TECH_LAYERS.forEach((layerIds, depth) => {
+        const visibleInLayer = layerIds.filter((id) => visibleSet.has(id));
+        if (visibleInLayer.length === 0) return;
+        const layerEl = document.createElement('div');
+        layerEl.className = 'tech-dag-layer';
+        layerEl.dataset.depth = String(depth);
+        for (const techId of visibleInLayer) {
+          layerEl.appendChild(createTechNodeCard(techId, activeTechs, slotFull));
+        }
+        layersWrap.appendChild(layerEl);
+      });
 
-      canvas.append(svg, rootsList);
+      const edgeHints = document.createElement('div');
+      edgeHints.className = 'tech-dag-edge-hints';
+      edgeHints.setAttribute('aria-hidden', 'true');
+
+      canvas.append(svg, layersWrap);
       viewport.appendChild(canvas);
-      dom.techPanelContent.appendChild(viewport);
+      frame.append(viewport, edgeHints);
+
+      const recenterBtn = document.createElement('button');
+      recenterBtn.type = 'button';
+      recenterBtn.className = 'btn btn-secondary tech-recenter-btn interactive-scale';
+      recenterBtn.textContent = 'Center Map';
+      recenterBtn.addEventListener('click', () => centerTechMap(viewport, { smooth: true }));
+
+      header.append(recenterBtn, labPill);
+      dom.techPanelContent.append(header, frame);
+
+      bindTechMapInteractions(frame, viewport);
 
       if (window.ResizeObserver) {
         techTreeResizeObserver = new ResizeObserver(() => scheduleTechTreeConnectors());
         techTreeResizeObserver.observe(canvas);
+        techTreeResizeObserver.observe(viewport);
       }
-      scheduleTechTreeConnectors();
-    } else if (Engine.TECH_ROOTS.length > 0) {
-      const firstDef = Engine.TECH_DEFS[Engine.TECH_ROOTS[0]];
-      const hint = document.createElement('div');
-      hint.className = 'tech-hint-box';
-      if (firstDef && firstDef.requiresBuilding) {
-        const reqBuilding = Engine.BUILDING_DEFS[firstDef.requiresBuilding.id];
-        const currentLv = getMaxBuildingLevel(firstDef.requiresBuilding.id);
-        hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${firstDef.requiresBuilding.level} (best: Lv ${currentLv}) to unlock the first technology.`;
-      } else {
-        hint.textContent = 'Fulfill prerequisites to unlock the first technology.';
+
+      if (techTreeDrawRaf !== null) {
+        cancelAnimationFrame(techTreeDrawRaf);
       }
-      dom.techPanelContent.appendChild(hint);
+      techTreeDrawRaf = requestAnimationFrame(() => {
+        techTreeDrawRaf = null;
+        drawTechTreeConnectors();
+        if (viewport.clientWidth > 0) {
+          if (techMapScrollState) {
+            viewport.scrollLeft = techMapScrollState.left;
+            viewport.scrollTop = techMapScrollState.top;
+          } else {
+            centerTechMap(viewport, { smooth: false });
+          }
+        }
+        updateTechMapScrollAffordances(frame, viewport);
+      });
+    } else {
+      header.appendChild(labPill);
+      dom.techPanelContent.appendChild(header);
+
+      if (Engine.TECH_ROOTS.length > 0) {
+        const firstDef = Engine.TECH_DEFS[Engine.TECH_ROOTS[0]];
+        const hint = document.createElement('div');
+        hint.className = 'tech-hint-box';
+        const firstReq = Engine.getNormalizedBuildingPrereqs(firstDef)[0];
+        if (firstReq) {
+          const reqBuilding = Engine.BUILDING_DEFS[firstReq.id];
+          const currentLv = getMaxBuildingLevel(firstReq.id);
+          hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${firstReq.level} (best: Lv ${currentLv}) to unlock the first technology.`;
+        } else {
+          hint.textContent = 'Fulfill prerequisites to unlock the first technology.';
+        }
+        dom.techPanelContent.appendChild(hint);
+      }
     }
 
     syncPanelTabIndex();
@@ -3404,6 +3637,7 @@
     lastFleetSig = '';
     lastPlanetSelectorSig = '';
     lastSurveySig = '';
+    techMapScrollState = null;
     selectedPlanetId = state.activePlanetId;
     victoryModalShown = false;
     pendingVictoryAfterOffline = false;

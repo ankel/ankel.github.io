@@ -44,8 +44,12 @@ const {
   BUILDING_DEFS,
   STATION_BUILDING_DEFS,
   TECH_ROOTS,
+  TECH_PARENTS,
   TECH_CHILDREN,
+  TECH_EDGES,
   TECH_ORDER,
+  TECH_DEPTH,
+  TECH_LAYERS,
   TECH_DEFS,
   DEV_CHECKPOINTS,
   roundWhole,
@@ -122,6 +126,8 @@ const {
   getBuildingDuration,
   getStationBuildingCost,
   getStationBuildingDuration,
+  buildTechTreeIndex,
+  getNormalizedParentTechs,
   getNormalizedParentTech,
   getTechLevel,
   isTechUnlocked,
@@ -130,7 +136,9 @@ const {
   getTechModifiers,
   getMaxConcurrentResearch,
   getActiveResearchCount,
+  isTechParentsMet,
   isTechParentMet,
+  isTechAnyParentMet,
   isBuildingUnlocked,
   isStationBuildingUnlocked,
   canUpgradeBuilding,
@@ -876,6 +884,14 @@ describe('AstralEngine — End-to-End Starter Playthrough', () => {
       waitForCost(c);
       assert.equal(startBuildingUpgrade(state, 'volatile_harvester', now), true);
       waitForBuild('volatile_harvester');
+    }
+
+    if (getTechLevel(state, 'storage_logistics') < 1) {
+      assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+      assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+      assert.equal(canResearchTech(state, 'space_elevator'), false);
+      assert.equal(startTechResearch(state, 'storage_logistics', now), true);
+      waitForTech('storage_logistics');
     }
 
     assert.equal(startTechResearch(state, 'space_elevator', now), true);
@@ -2290,25 +2306,49 @@ describe('AstralEngine — Rounding & Generic Triangular Scaling (+25%/Lv)', () 
   });
 });
 
-describe('AstralEngine — Branching Tech Tree, Concurrency, Repeatables & v2 Migration', () => {
-  it('maintains a valid acyclic tree index splitting silicate_extraction into storage_logistics and volatiles', () => {
-    const visited = new Set();
-    const walk = (id) => {
-      assert.equal(visited.has(id), false, `Cycle detected at ${id}`);
-      visited.add(id);
-      for (const childId of TECH_CHILDREN[id] || []) {
-        const parent = getNormalizedParentTech(TECH_DEFS[childId]);
-        assert.deepEqual(parent, { id, level: 1 });
-        walk(childId);
-      }
-    };
+describe('AstralEngine — Branching Tech DAG, Concurrency, Repeatables & v2 Migration', () => {
+  it('maintains a valid acyclic DAG index with diamond convergence into space_elevator', () => {
+    const allIds = Object.keys(TECH_DEFS);
     assert.ok(TECH_ROOTS.length >= 1);
-    for (const rootId of TECH_ROOTS) {
-      assert.equal(getNormalizedParentTech(TECH_DEFS[rootId]), null);
-      walk(rootId);
+    assert.equal(TECH_ORDER.length, allIds.length);
+    assert.equal(new Set(TECH_ORDER).size, allIds.length);
+
+    // Every edge moves strictly forward in both topological order and longest-path depth
+    const orderIdx = new Map(TECH_ORDER.map((id, i) => [id, i]));
+    assert.ok(TECH_EDGES.length >= allIds.length - TECH_ROOTS.length);
+    for (const edge of TECH_EDGES) {
+      assert.ok(orderIdx.get(edge.from) < orderIdx.get(edge.to), `Edge ${edge.from} -> ${edge.to} violates topological order`);
+      assert.ok(TECH_DEPTH[edge.to] > TECH_DEPTH[edge.from], `Edge ${edge.from} -> ${edge.to} violates depth layering`);
+      assert.ok((TECH_CHILDREN[edge.from] || []).includes(edge.to));
+      assert.ok((TECH_PARENTS[edge.to] || []).some((p) => p.id === edge.from && p.level === edge.level));
     }
-    assert.equal(visited.size, Object.keys(TECH_DEFS).length);
-    assert.equal(TECH_ORDER.length, Object.keys(TECH_DEFS).length);
+
+    // TECH_LAYERS partitions all tech IDs cleanly with no duplicates
+    const layeredIds = TECH_LAYERS.flat();
+    assert.equal(layeredIds.length, allIds.length);
+    assert.equal(new Set(layeredIds).size, allIds.length);
+    for (const rootId of TECH_ROOTS) {
+      assert.deepEqual(getNormalizedParentTechs(TECH_DEFS[rootId]), []);
+      assert.equal(getNormalizedParentTech(TECH_DEFS[rootId]), null);
+      assert.equal(TECH_DEPTH[rootId], 0);
+    }
+
+    // space_elevator converges both storage_logistics and volatiles at depth 2
+    assert.deepEqual(
+      TECH_PARENTS.space_elevator.map((p) => p.id).sort(),
+      ['storage_logistics', 'volatiles']
+    );
+    assert.equal(TECH_DEPTH.space_elevator, 2);
+
+    // Indexer fails fast on missing parent references and on cycles (even beneath a valid root)
+    assert.throws(() => buildTechTreeIndex({
+      a: { id: 'a', parentTechs: [{ id: 'missing', level: 1 }] }
+    }), /missing parentTech/);
+    assert.throws(() => buildTechTreeIndex({
+      root: { id: 'root', parentTechs: [] },
+      a: { id: 'a', parentTechs: [{ id: 'root', level: 1 }, { id: 'b', level: 1 }] },
+      b: { id: 'b', parentTechs: [{ id: 'a', level: 1 }] }
+    }), /cycle or unreachable/);
 
     // First 1->2 branch: completing silicate_extraction unlocks silicate_extractor (not storage_depot)
     const state = createNewGame('AE-SPLIT-1', 1000);
@@ -2326,13 +2366,32 @@ describe('AstralEngine — Branching Tech Tree, Concurrency, Repeatables & v2 Mi
     assert.equal(isTechParentMet(state, 'volatiles'), true);
     assert.equal(isTechPrereqMet(state, 'volatiles'), false);
 
-    // Completing storage_logistics independently unlocks storage_depot
+    // Multi-parent convergence gating on space_elevator
+    home.buildings.volatile_harvester = TECH_DEFS.space_elevator.requiresBuilding.level;
+    state.tech.volatiles = 1;
+    state.tech.storage_logistics = 0;
+    assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+    assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+    assert.equal(isTechPrereqMet(state, 'space_elevator'), false);
+    assert.equal(canResearchTech(state, 'space_elevator'), false);
+
+    // Reverse partial branch: storage_logistics alone is still insufficient
+    state.tech.volatiles = 0;
     assert.equal(startTechResearch(state, 'storage_logistics', 2000 + d1 * 1000), true);
     const d2 = getTechDuration(state, 'storage_logistics');
     tick(state, d2, 2000 + (d1 + d2) * 1000);
     assert.equal(getTechLevel(state, 'storage_logistics'), 1);
     assert.equal(isBuildingUnlocked(state, 'storage_depot'), true);
     assert.equal(isBuildingUnlocked(state, 'volatile_harvester'), false);
+    assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+    assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+    assert.equal(canResearchTech(state, 'space_elevator'), false);
+
+    // Both parent techs + building prereq unlock space_elevator
+    state.tech.volatiles = 1;
+    assert.equal(isTechParentsMet(state, 'space_elevator'), true);
+    assert.equal(isTechPrereqMet(state, 'space_elevator'), true);
+    assert.equal(canResearchTech(state, 'space_elevator'), true);
   });
 
   it('enforces configurable research concurrency (default 1) and supports cancelling active research', () => {
