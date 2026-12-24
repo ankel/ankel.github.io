@@ -1,28 +1,22 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Pages on Ben's homepage</title><link>/blog/page/</link><description>Recent content in Pages on Ben's homepage</description><generator>Hugo -- gohugo.io</generator><language>en-us</language><atom:link href="/blog/page/index.xml" rel="self" type="application/rss+xml"/><item><title>Apps</title><link>/blog/apps/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>/blog/apps/</guid><description>&lt;p&gt;Here are some simple apps hosted on this site.&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/wealth-simulator/" target="_blank" rel="noopener"
- &gt;Wealth simulator&lt;/a&gt; is a Monte Carlo retirement simulator.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/wealth-simulator/" &gt;Wealth simulator&lt;/a&gt; is a Monte Carlo retirement simulator.&lt;/p&gt;
 &lt;/li&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/sleep-sound/" target="_blank" rel="noopener"
- &gt;Baby sleep sound&lt;/a&gt; is a white noise generator to help putting your baby to sleep.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/sleep-sound/" &gt;Baby sleep sound&lt;/a&gt; is a white noise generator to help putting your baby to sleep.&lt;/p&gt;
 &lt;/li&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/decisions/" target="_blank" rel="noopener"
- &gt;Decision wheel&lt;/a&gt; to help you make decisions.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/decisions/" &gt;Decision wheel&lt;/a&gt; to help you make decisions.&lt;/p&gt;
 &lt;/li&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/pw-gen/" target="_blank" rel="noopener"
- &gt;Password generator&lt;/a&gt; generates cryptographically secure passwords locally in your browser.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/pw-gen/" &gt;Password generator&lt;/a&gt; generates cryptographically secure passwords locally in your browser.&lt;/p&gt;
 &lt;/li&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/astral-empire/" target="_blank" rel="noopener"
- &gt;Astral Empire&lt;/a&gt; is a seeded 4X space idle game starting on a Tier-1 rocky planet.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/astral-empire/" &gt;Astral Empire&lt;/a&gt; is a seeded 4X space idle game starting on a Tier-1 rocky planet.&lt;/p&gt;
 &lt;/li&gt;
 &lt;li&gt;
-&lt;p&gt;&lt;a class="link" href="https://ankel.github.io/apps/oakville-snow-globe/" target="_blank" rel="noopener"
- &gt;Oakville Marina Snow Globe&lt;/a&gt; is an interactive 3D Christmas snow globe of Oakville Harbour on frozen Lake Ontario with falling snow and festive waterfront lights.&lt;/p&gt;
+&lt;p&gt;&lt;a class="link" href="/blog/apps/oakville-snow-globe/" &gt;Oakville Marina Snow Globe&lt;/a&gt; is an interactive 3D Christmas snow globe of Oakville Harbour on frozen Lake Ontario with falling snow and festive waterfront lights.&lt;/p&gt;
 &lt;/li&gt;
 &lt;/ul&gt;</description></item><item><title>Archives</title><link>/blog/archives/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>/blog/archives/</guid><description/></item><item><title>One day</title><link>/blog/ideas/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>/blog/ideas/</guid><description>&lt;p&gt;Ideas for one day:&lt;/p&gt;
 &lt;ul&gt;
