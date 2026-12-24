@@ -328,8 +328,8 @@ Replace the single bottom `nextLocked` `.tech-hint-box` (which only worked when 
 - **Once a parent node reaches `level >= 1`:** Render all of its direct children:
   - **Available (`isTechPrereqMet === true`):** Blue-bordered `.is-available` card with active **`Research (Xm Ys)`** button (or disabled with `"Research slot busy"` when another node is researching and `activeCount >= maxConcurrent`).
   - **1-Hop Frontier Locked (`parentTech` met, secondary building/planet gate unmet):** Muted dashed `.is-locked-frontier` card showing the node title, description, and red/amber prerequisite line (e.g. `"Requires: Silicate Extractor Lv 3 (best: Lv 1)"`), hiding deeper grandchildren until this child is researched.
-  - **One-Off Researched (`level >= 1` and `maxLevel === 1`):** Emerald `.is-researched` card showing `Researched` pill and `Unlocked: ...`.
-  - **Repeatable Node (`maxLevel > 1`):** Cyan/indigo `.is-repeatable` card with **`Lv N`** badge, **`Bonus: +X% → +Y%`** preview line, and **`Research Lv N+1 (Xm Ys)`** button (switching to emerald `Maxed` only if finite `maxLevel` is reached).
+  - **Completed Finite Researched (`Number.isFinite(maxLevel)` and `level >= maxLevel`):** Collapsed compact, muted/grayed-out title-only node (`.tech-node.is-researched.is-collapsed`) omitting description, status pill, prereq text, and `Unlocked:` footer (with screen-reader-only status text).
+  - **Repeatable Node (`maxLevel > 1`):** Stays expanded as a cyan/indigo `.is-repeatable` card with **`Lv N`** badge, **`Bonus: +X% → +Y%`** preview line, and **`Research Lv N+1 (Xm Ys)`** button; infinite techs (`maxLevel: Infinity`) never collapse (only finite `maxLevel` nodes collapse when maxed).
 
 ---
 

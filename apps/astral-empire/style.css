@@ -960,7 +960,7 @@ input:focus-visible,
 }
 
 .tech-edge.is-researched {
-  stroke: rgba(52, 211, 153, 0.72);
+  stroke: rgba(148, 163, 184, 0.48);
 }
 
 .tech-edge.is-available {
@@ -1018,6 +1018,24 @@ input:focus-visible,
 .tech-node.is-researched {
   border-color: rgba(52, 211, 153, 0.48);
   background: rgba(6, 78, 59, 0.26);
+}
+
+.tech-node.is-researched.is-collapsed {
+  inline-size: auto;
+  max-inline-size: 272px;
+  padding: 8px 14px;
+  gap: 0;
+  border-radius: var(--radius-sm);
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.34);
+  box-shadow: none;
+}
+
+.tech-node.is-researched.is-collapsed .tech-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 .tech-node.is-available {
@@ -2453,6 +2471,14 @@ html.is-reordering-drag * {
   }
   .tech-node {
     inline-size: 100%;
+  }
+  .tech-node.is-researched.is-collapsed {
+    inline-size: 100%;
+    max-inline-size: none;
+    padding: 8px 12px;
+  }
+  .tech-node.is-researched.is-collapsed .tech-title {
+    text-align: start;
   }
   .tech-action {
     align-items: stretch;

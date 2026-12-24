@@ -2726,12 +2726,14 @@
         }
 
         const path = document.createElementNS(svgNs, 'path');
+        const cDef = Engine.TECH_DEFS[cId];
         const cLevel = Engine.getTechLevel(state, cId);
         const cActive = Boolean(activeTechs[cId]);
         const cPrereqMet = Engine.isTechPrereqMet(state, cId, isUnlockAll);
+        const cCollapsed = Boolean(cDef && Number.isFinite(cDef.maxLevel) && cLevel >= cDef.maxLevel);
         let edgeClass = 'is-locked';
-        if (cLevel >= 1) edgeClass = 'is-researched';
-        else if (cActive || cPrereqMet) edgeClass = 'is-available';
+        if (cCollapsed) edgeClass = 'is-researched';
+        else if (cLevel >= 1 || cActive || cPrereqMet) edgeClass = 'is-available';
         path.setAttribute('class', `tech-edge ${edgeClass}`);
         path.setAttribute('d', d);
         frag.appendChild(path);
@@ -2746,14 +2748,17 @@
     const def = Engine.TECH_DEFS[techId];
     const level = Engine.getTechLevel(state, techId);
     const isRepeatable = def.maxLevel > 1;
+    const isFiniteTech = Number.isFinite(def.maxLevel);
     const maxed = level >= def.maxLevel;
+    const isCollapsedResearched = isFiniteTech && maxed;
     const activeJob = activeTechs[techId] || null;
     const prereqMet = Engine.isTechPrereqMet(state, techId, isUnlockAll);
     const isFrontierLocked = !maxed && !activeJob && !prereqMet;
     const researchable = Engine.canResearchTech(state, techId, isUnlockAll);
 
     const classes = ['tech-node'];
-    if (maxed) classes.push('is-researched');
+    if (isCollapsedResearched) classes.push('is-researched', 'is-collapsed');
+    else if (maxed) classes.push('is-researched');
     else if (isRepeatable) classes.push('is-repeatable');
     if (activeJob) classes.push('is-researching');
     else if (isFrontierLocked) classes.push('is-locked-frontier');
@@ -2762,6 +2767,18 @@
     const node = document.createElement('article');
     node.className = classes.join(' ');
     node.dataset.techId = techId;
+
+    if (isCollapsedResearched) {
+      const title = document.createElement('h2');
+      title.className = 'tech-title';
+      title.textContent = def.name;
+      const srStatus = document.createElement('span');
+      srStatus.className = 'sr-only';
+      srStatus.textContent = def.maxLevel === 1 ? ' (Researched)' : ` (Max Lv ${level}, researched)`;
+      title.appendChild(srStatus);
+      node.appendChild(title);
+      return node;
+    }
 
     const info = document.createElement('div');
     info.className = 'tech-info';
