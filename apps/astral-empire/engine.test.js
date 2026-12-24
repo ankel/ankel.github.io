@@ -48,7 +48,7 @@ const {
   TECH_ORDER,
   TECH_DEFS,
   DEV_CHECKPOINTS,
-  roundUpWhole,
+  roundWhole,
   roundUpDurationSeconds,
   getTriangularNumber,
   calculateTriangularBonus,
@@ -63,6 +63,7 @@ const {
   getDropPodBudget,
   evaluatePolynomial,
   calculatePolynomialCost,
+  calculatePolynomialDuration,
   createRng,
   createSystemRng,
   generateRandomSeed,
@@ -619,8 +620,8 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     const cap = getUnifiedStorageCap(3);
     const upkeep = getElevatorUpkeepPerTick(1);
     const liftCap = getElevatorLiftCapPerTick(1);
-    assert.equal(upkeep.ferrite, roundUpWhole(ELEVATOR_UPKEEP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput));
-    assert.equal(liftCap.ferrite, roundUpWhole(ELEVATOR_LIFT_CAP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput));
+    assert.equal(upkeep.ferrite, roundWhole(ELEVATOR_UPKEEP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput, 1));
+    assert.equal(liftCap.ferrite, roundWhole(ELEVATOR_LIFT_CAP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput, 1));
 
     home.resources = { ferrite: cap, silicates: 1000, volatiles: 1000 };
     const preview = computeSpaceElevatorUplift(state);
@@ -1310,7 +1311,10 @@ describe('AstralEngine — Overdrive', () => {
     approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), OVERDRIVE_MAX);
 
     const boosted = getDerivedRates(home);
-    approxEqual(boosted.ratesPerTick.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX));
+    const expectedBoostedFerrite = getExtractorOutputPerTick('ferrite_miner', home.buildings.ferrite_miner, home.multipliers.ferrite, {
+      overdrive: OVERDRIVE_MAX
+    });
+    assert.equal(boosted.ratesPerTick.ferrite, expectedBoostedFerrite);
     approxEqual(boosted.ratesPerTick.silicates, baseline.ratesPerTick.silicates);
 
     const boostedUplift = computeSpaceElevatorUplift(state).perPlanet[home.id].wantLift.ferrite;
@@ -1320,7 +1324,7 @@ describe('AstralEngine — Overdrive', () => {
     // Verify actual 5s tick production matches boosted rate (minus active elevator upkeep) when below cap
     home.resources.ferrite = 0;
     const res = tick(state, 5, 126000);
-    approxEqual(res.gained.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX) - upkeepFerrite, 1e-6);
+    approxEqual(res.gained.ferrite, expectedBoostedFerrite - upkeepFerrite, 1e-6);
   });
 
   it('decays globally across planets at linear (2n-1)%/s with step-size invariance across zero crossings', () => {
@@ -1816,6 +1820,8 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
   it('requires 2 Space Elevators AND orbital_drop_pods tech to unlock Orbital Shipyard and Shipyard building', () => {
     const start = 1000;
     const state = createCheckpointGame(3, 'AE-SY-UNLOCK', start);
+    // Pause Drop Pods so orbital stock isn't drained below Shipyard Lv 1 cost during the 3,150s research tick
+    setDropPodsEnabled(state, false);
     assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), false);
     assert.equal(canResearchTech(state, 'orbital_shipyard', false), false);
     assert.equal(isStationBuildingUnlocked(state, 'shipyard', false), false);
@@ -2082,7 +2088,7 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     const brown = createCheckpointGame(4, 'AE-SY-BROWN', start);
     brown.solarStation.buildings.shipyard = 2; // 40 MW + 15 MW drop pods = 55 MW > 35 MW
     const eff = 35 / 55;
-    const expectedBrownHp = roundUpWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(2) * eff);
+    const expectedBrownHp = roundWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(2) * eff);
     approxEqual(getStationPowerState(brown).gridEfficiency, eff, 1e-9);
     assert.equal(getShipyardHullPointsPerTick(brown), expectedBrownHp);
     queueShipBuild(brown, 'colony_ship', start);
@@ -2175,13 +2181,18 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
 });
 
 describe('AstralEngine — Rounding & Generic Triangular Scaling (+25%/Lv)', () => {
-  it('rounds whole numbers and 30s durations upward with floating-point tolerance and clamps invalid values', () => {
-    assert.equal(roundUpWhole(0), 0);
-    assert.equal(roundUpWhole(-5), 0);
-    assert.equal(roundUpWhole(NaN), 0);
-    assert.equal(roundUpWhole(1e-12), 0);
-    assert.equal(roundUpWhole(3.0000000001), 3);
-    assert.equal(roundUpWhole(3.01), 4);
+  it('rounds numbers to nearest whole (with optional minPositive), rounds durations up to 30s from exact products, and clamps invalid values', () => {
+    assert.equal(roundWhole(0), 0);
+    assert.equal(roundWhole(0, 1), 0);
+    assert.equal(roundWhole(-5), 0);
+    assert.equal(roundWhole(NaN), 0);
+    assert.equal(roundWhole(1e-12), 0);
+    assert.equal(roundWhole(2.25), 2);
+    assert.equal(roundWhole(3.25), 3);
+    assert.equal(roundWhole(3.5), 4);
+    assert.equal(roundWhole(6.75), 7);
+    assert.equal(roundWhole(11.25), 11);
+    assert.equal(roundWhole(0.3, 1), 1);
 
     assert.equal(roundUpDurationSeconds(0), 0);
     assert.equal(roundUpDurationSeconds(-10), 0);
@@ -2190,6 +2201,8 @@ describe('AstralEngine — Rounding & Generic Triangular Scaling (+25%/Lv)', () 
     assert.equal(roundUpDurationSeconds(31), 60);
     assert.equal(roundUpDurationSeconds(315), 330);
     assert.equal(roundUpDurationSeconds(61, 60), 120);
+    // Durations round up directly from exact polynomial product without rounding down first
+    assert.equal(calculatePolynomialDuration(30, [1.005], 0), 60);
 
     for (const id of BUILDING_ORDER) {
       for (const lv of [0, 1, 2, 3]) {
@@ -2243,7 +2256,18 @@ describe('AstralEngine — Rounding & Generic Triangular Scaling (+25%/Lv)', () 
     assert.equal(getSatellitePowerSupply(1), STATION_BUILDING_DEFS.solar_satellites.baseOutput);
     assert.equal(getShipyardBaseHullPointsPerTick(1), SHIPYARD_HULL_POINTS_PER_TICK);
 
-    // Worst-case 50% yield Lv 1 extractor still exceeds Lv 1 elevator upkeep
+    // Expected triangular nearest-whole sequences for extractors (base=3) and Space Elevator lift cap (base=2.25)
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((l) => getExtractorOutputPerTick('ferrite_miner', l, 1)),
+      [3, 7, 11, 17, 23]
+    );
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((l) => getElevatorLiftCapPerTick(l).ferrite),
+      [2, 5, 8, 12, 17]
+    );
+    // Space Elevator upkeep stays >= 1 for Lv 1+ and <= worst-case 50% yield Lv 1 extractor output
+    assert.equal(getElevatorUpkeepPerTick(0).ferrite, 0);
+    assert.equal(getElevatorUpkeepPerTick(1).ferrite, 1);
     assert.ok(getExtractorOutputPerTick('ferrite_miner', 1, 0.5) >= getElevatorUpkeepPerTick(1).ferrite);
 
     const series = [
@@ -2370,12 +2394,13 @@ describe('AstralEngine — Branching Tech Tree, Concurrency, Repeatables & v2 Mi
       const home = getActivePlanet(state);
       home.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
       home.buildings.solar = 1;
-      home.buildings.ferrite_miner = 1;
+      home.buildings.ferrite_miner = 3; // 3.75 * 3 = 11.25 base -> 11, 12, 15 across tech Lv 0/1/2
       state.tech.silicate_extraction = 1;
 
       const d0 = getTechDuration(state, 'storage_logistics');
       assert.equal(d0, 90);
       assert.equal(getTechModifiers(state).extractorOutputMult, 1);
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, 11);
 
       assert.equal(startTechResearch(state, 'storage_logistics', 1000), true);
       const r1 = tick(state, d0, 1000 + d0 * 1000);
@@ -2383,7 +2408,7 @@ describe('AstralEngine — Branching Tech Tree, Concurrency, Repeatables & v2 Mi
       assert.equal(getTechLevel(state, 'storage_logistics'), 1);
       assert.equal(isTechMaxed(state, 'storage_logistics'), false);
       assert.ok(Math.abs(getTechModifiers(state).extractorOutputMult - 1.1) < 1e-9);
-      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundUpWhole(3 * 1.1));
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundWhole(11.25 * 1.1));
 
       const d1 = getTechDuration(state, 'storage_logistics');
       assert.ok(d1 > d0 && d1 % DURATION_ROUNDING_SECONDS === 0);
@@ -2392,7 +2417,7 @@ describe('AstralEngine — Branching Tech Tree, Concurrency, Repeatables & v2 Mi
       assert.deepEqual(r2.completedTechs, [{ id: 'storage_logistics', level: 2 }]);
       assert.equal(getTechLevel(state, 'storage_logistics'), 2);
       assert.ok(Math.abs(getTechModifiers(state).extractorOutputMult - 1.3) < 1e-9);
-      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundUpWhole(3 * 1.3));
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundWhole(11.25 * 1.3));
     } finally {
       def.maxLevel = orig.maxLevel;
       def.scalingCoeffs = orig.scalingCoeffs;

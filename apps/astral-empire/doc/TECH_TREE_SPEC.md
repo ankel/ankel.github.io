@@ -101,8 +101,8 @@ function calculateTriangularMultiplier(level, stepBonus, levelOffset = 0) {
 - Setting `levelOffset = 1` when layering onto an existing building guarantees **`Lv 1` output remains `1.00 × baseOutput`**, preserving all Milestone 1 & 2 early-game starter math (`+15 MW` Solar Array Lv 1, `+3/5s` Extractor Lv 1) while rewarding deeper single-planet investment at `Lv 2+`.
 - **Phase 1 Applied Scaling & Rounding Rules:**
   - All existing scalable production buildings (`solar`, `ferrite_miner`, `silicate_extractor`, `volatile_harvester`, `space_elevator` lift cap, `solar_satellites`, `shipyard`) use `getScaledBuildingUnits(L, 0.25)` (`L + 0.25 × T(L - 1)` → `0, 1.00, 2.25, 3.75, 5.50...`, i.e., `+25%` per level).
-  - All build/research durations round **up** to the nearest **`30s`** via `roundUpDurationSeconds(...)` (`DURATION_ROUNDING_SECONDS = 30`).
-  - All production rates, power outputs, lift caps/upkeep, storage caps, drop budgets, and polynomial costs round **up** to the nearest **whole number** via `roundUpWhole(...)`.
+  - All build/research durations round **up** to the nearest **`30s`** via `roundUpDurationSeconds(...)` / `calculatePolynomialDuration(...)` (`DURATION_ROUNDING_SECONDS = 30`, evaluating exact unrounded polynomial products before ceiling).
+  - All production rates, power outputs, lift caps/upkeep, storage caps, drop budgets, and polynomial costs round to the **nearest whole number** via `roundWhole(...)` (with `minPositive = 1` on Space Elevator upkeep and lift cap, keeping lift cap base at `0.75 × 3 = 2.25` triangularly scaled → `2, 5, 8, 12, 17`).
 - Setting `stepBonus = 0` reduces cleanly to current linear building scaling (`1.00×`).
 - *(Note: Existing storage vaults `1 + L² + 2L` can also be expressed via triangular numbers as `1 + 2·T(L) + L`.)*
 

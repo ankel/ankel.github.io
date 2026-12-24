@@ -447,7 +447,7 @@
   }
 
   function fmtRate(num) {
-    return Engine.roundUpWhole(num).toLocaleString();
+    return Engine.roundWhole(num).toLocaleString();
   }
 
   function fmtDuration(seconds) {
@@ -1087,8 +1087,8 @@
 
   function updateStorageLine(planet, derived) {
     const pctEff = Math.round(derived.gridEfficiency * 100);
-    dom.powerDemand.textContent = Engine.roundUpWhole(derived.powerDemand).toLocaleString();
-    dom.powerSupply.textContent = Engine.roundUpWhole(derived.powerSupply).toLocaleString();
+    dom.powerDemand.textContent = Engine.roundWhole(derived.powerDemand).toLocaleString();
+    dom.powerSupply.textContent = Engine.roundWhole(derived.powerSupply).toLocaleString();
     dom.powerStatus.textContent = derived.isBrownout ? `Brownout ${pctEff}%` : '100%';
     dom.powerStatus.classList.toggle('is-brownout', derived.isBrownout);
     dom.powerStatus.classList.toggle('is-stable', !derived.isBrownout);
@@ -1291,8 +1291,8 @@
     const station = state.solarStation;
     const techMods = Engine.getTechModifiers(state);
     const pctEff = Math.round(orbitalDerived.gridEfficiency * 100);
-    dom.stationPowerDemand.textContent = Engine.roundUpWhole(orbitalDerived.powerDemand).toLocaleString();
-    dom.stationPowerSupply.textContent = Engine.roundUpWhole(orbitalDerived.powerSupply).toLocaleString();
+    dom.stationPowerDemand.textContent = Engine.roundWhole(orbitalDerived.powerDemand).toLocaleString();
+    dom.stationPowerSupply.textContent = Engine.roundWhole(orbitalDerived.powerSupply).toLocaleString();
     dom.stationPowerStatus.textContent = orbitalDerived.isBrownout ? `Brownout ${pctEff}%` : '100%';
     dom.stationPowerStatus.classList.toggle('is-brownout', orbitalDerived.isBrownout);
     dom.stationPowerStatus.classList.toggle('is-stable', !orbitalDerived.isBrownout);

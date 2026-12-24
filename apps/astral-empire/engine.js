@@ -93,10 +93,10 @@
     'space_elevator'
   ];
 
-  function roundUpWhole(value) {
+  function roundWhole(value, minPositive = 0) {
     const n = Number(value);
     if (!Number.isFinite(n) || n <= 1e-9) return 0;
-    return Math.ceil(n - 1e-9);
+    return Math.max(minPositive, Math.round(n));
   }
 
   function roundUpDurationSeconds(seconds, step = DURATION_ROUNDING_SECONDS) {
@@ -147,20 +147,20 @@
   function getUnifiedStorageCap(level, stateOrTech) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     const mult = getTechModifiers(stateOrTech).storageCapMult;
-    return roundUpWhole(BASE_STORAGE_CAP * (1 + L * L + 2 * L) * mult);
+    return roundWhole(BASE_STORAGE_CAP * (1 + L * L + 2 * L) * mult);
   }
 
   function getOrbitalStorageCap(level, stateOrTech) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     const mult = getTechModifiers(stateOrTech).orbitalStorageCapMult;
-    return roundUpWhole(BASE_ORBITAL_STORAGE_CAP * (1 + L * L + 2 * L) * mult);
+    return roundWhole(BASE_ORBITAL_STORAGE_CAP * (1 + L * L + 2 * L) * mult);
   }
 
   function getDropPodBudget(level, stateOrTech) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     if (L < 1) return 0;
     const mult = getTechModifiers(stateOrTech).dropPodBudgetMult;
-    return roundUpWhole(DROP_PODS_BASE_BUDGET * (1 + L * L + 2 * L) * mult);
+    return roundWhole(DROP_PODS_BASE_BUDGET * (1 + L * L + 2 * L) * mult);
   }
 
   // Default Curve B: f(n) = -1 + 4n - 3n^2 + n^3 (f(1)=1, f(2)=3, f(3)=11, f(4)=31, f(5)=69, f(6)=131)
@@ -194,20 +194,30 @@
 
   /**
    * Calculates scaled cost (scalar or resource-map) from a polynomial coefficient array
-   * and current level L (evaluated at target level x = L + 1), rounded up to whole numbers.
+   * and current level L (evaluated at target level x = L + 1), rounded to nearest whole numbers.
    */
   function calculatePolynomialCost(baseCost, coeffs, currentLevel) {
     const n = Math.max(0, Math.floor(Number(currentLevel) || 0)) + 1;
     const factor = Math.max(0, evaluatePolynomial(coeffs, n));
     if (typeof baseCost === 'number') {
-      return roundUpWhole(baseCost * factor);
+      return roundWhole(baseCost * factor);
     }
     if (!baseCost || typeof baseCost !== 'object') return {};
     const cost = {};
     for (const [key, amount] of Object.entries(baseCost)) {
-      cost[key] = roundUpWhole(amount * factor);
+      cost[key] = roundWhole(amount * factor);
     }
     return cost;
+  }
+
+  /**
+   * Calculates scaled duration in seconds from a polynomial coefficient array and current level L
+   * (evaluated at target level x = L + 1), rounding the exact product up to the nearest 30s step.
+   */
+  function calculatePolynomialDuration(baseDuration, coeffs, currentLevel, step = DURATION_ROUNDING_SECONDS) {
+    const n = Math.max(0, Math.floor(Number(currentLevel) || 0)) + 1;
+    const factor = Math.max(0, evaluatePolynomial(coeffs, n));
+    return roundUpDurationSeconds((Number(baseDuration) || 0) * factor, step);
   }
 
   const BUILDING_DEFS = {
@@ -227,7 +237,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     storage_depot: {
@@ -246,7 +256,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     ferrite_miner: {
@@ -265,7 +275,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     silicate_extractor: {
@@ -286,7 +296,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     volatile_harvester: {
@@ -307,7 +317,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     space_elevator: {
@@ -328,7 +338,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     }
   };
@@ -350,7 +360,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     orbital_storage: {
@@ -369,7 +379,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     orbital_drop_pods: {
@@ -388,7 +398,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     shipyard: {
@@ -407,7 +417,7 @@
         return calculatePolynomialCost(this.baseCost, this.scalingCoeffs, level);
       },
       getDuration(level) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     }
   };
@@ -489,7 +499,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     storage_logistics: {
@@ -505,7 +515,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     volatiles: {
@@ -521,7 +531,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     space_elevator: {
@@ -537,7 +547,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     orbital_drop_pods: {
@@ -553,7 +563,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     },
     orbital_shipyard: {
@@ -569,7 +579,7 @@
       scalingCoeffs: Object.freeze([1]),
       cost: {},
       getDuration(level = 0) {
-        return roundUpDurationSeconds(calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level));
+        return calculatePolynomialDuration(this.baseDuration, this.scalingCoeffs, level);
       }
     }
   };
@@ -664,7 +674,7 @@
   function getSolarPowerSupply(level, powerMult = 1, solarOutputMult = 1) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     if (L <= 0) return 0;
-    return roundUpWhole(getScaledBuildingUnits(L) * BUILDING_DEFS.solar.baseOutput * powerMult * solarOutputMult);
+    return roundWhole(getScaledBuildingUnits(L) * BUILDING_DEFS.solar.baseOutput * powerMult * solarOutputMult);
   }
 
   function getExtractorOutputPerTick(buildingId, level, resourceMult = 1, opts = {}) {
@@ -674,19 +684,19 @@
     const gridEff = opts.gridEfficiency !== undefined ? opts.gridEfficiency : 1;
     const od = opts.overdrive !== undefined ? opts.overdrive : 0;
     const techMult = opts.techMult !== undefined ? opts.techMult : 1;
-    return roundUpWhole(getScaledBuildingUnits(L) * def.baseOutput * resourceMult * techMult * gridEff * (1 + od));
+    return roundWhole(getScaledBuildingUnits(L) * def.baseOutput * resourceMult * techMult * gridEff * (1 + od));
   }
 
   function getSatellitePowerSupply(level, solarOutputMult = 1) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     if (L <= 0) return 0;
-    return roundUpWhole(getScaledBuildingUnits(L) * STATION_BUILDING_DEFS.solar_satellites.baseOutput * solarOutputMult);
+    return roundWhole(getScaledBuildingUnits(L) * STATION_BUILDING_DEFS.solar_satellites.baseOutput * solarOutputMult);
   }
 
   function getShipyardBaseHullPointsPerTick(level, techMult = 1) {
     const L = Math.max(0, Math.floor(Number(level) || 0));
     if (L <= 0) return 0;
-    return roundUpWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(L) * techMult);
+    return roundWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(L) * techMult);
   }
 
   const DEV_CHECKPOINTS = Object.freeze({
@@ -1224,7 +1234,7 @@
     if (level < 1) return 0;
     const pwr = powerState || getStationPowerState(state);
     const techMult = getTechModifiers(state).shipyardHullMult;
-    return roundUpWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(level) * techMult * pwr.gridEfficiency);
+    return roundWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(level) * techMult * pwr.gridEfficiency);
   }
 
   function canQueueShipBuild(state, shipId, unlockAll = false) {
@@ -1589,7 +1599,7 @@
     const upkeep = {};
     for (const key of RESOURCE_KEYS) {
       const extractorId = RESOURCE_EXTRACTOR_MAP[key];
-      upkeep[key] = L <= 0 ? 0 : roundUpWhole(ELEVATOR_UPKEEP_RATIO * L * BUILDING_DEFS[extractorId].baseOutput);
+      upkeep[key] = L <= 0 ? 0 : roundWhole(ELEVATOR_UPKEEP_RATIO * L * BUILDING_DEFS[extractorId].baseOutput, 1);
     }
     return upkeep;
   }
@@ -1601,7 +1611,7 @@
     const liftCap = {};
     for (const key of RESOURCE_KEYS) {
       const extractorId = RESOURCE_EXTRACTOR_MAP[key];
-      liftCap[key] = units <= 0 ? 0 : roundUpWhole(ELEVATOR_LIFT_CAP_RATIO * units * BUILDING_DEFS[extractorId].baseOutput * techMult);
+      liftCap[key] = units <= 0 ? 0 : roundWhole(ELEVATOR_LIFT_CAP_RATIO * units * BUILDING_DEFS[extractorId].baseOutput * techMult, 1);
     }
     return liftCap;
   }
@@ -3236,7 +3246,7 @@
     TECH_ORDER,
     TECH_DEFS,
     DEV_CHECKPOINTS,
-    roundUpWhole,
+    roundWhole,
     roundUpDurationSeconds,
     getTriangularNumber,
     calculateTriangularBonus,
@@ -3251,6 +3261,7 @@
     getDropPodBudget,
     evaluatePolynomial,
     calculatePolynomialCost,
+    calculatePolynomialDuration,
     createRng,
     createSystemRng,
     normalizeSeed,
