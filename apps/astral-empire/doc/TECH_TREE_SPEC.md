@@ -1,6 +1,6 @@
 # Technology Tree & Repeatable Research Specification
 
-> **Status:** Design & Implementation Plan (no runtime code changes yet). Extends [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
+> **Status:** Phase 1 Implemented (branching tree engine, generic triangular `+25%/Lv` building scaling, `30s` duration / whole-number rounding, `silicate_extraction` → `{ storage_logistics, volatiles }` split, configurable concurrency with default `1`, and responsive desktop SVG / mobile indented UI). Extends [MILESTONE_1_SPEC.md](MILESTONE_1_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
 
 ---
 
@@ -99,6 +99,10 @@ function calculateTriangularMultiplier(level, stepBonus, levelOffset = 0) {
 | **Pure Triangular Building Curve** (`step = 1`, `offset = 0`) | `baseOutput * getTriangularNumber(L_b)` | `0` | `1 × base` | `3 × base` | `6 × base` | `10 × base` |
 
 - Setting `levelOffset = 1` when layering onto an existing building guarantees **`Lv 1` output remains `1.00 × baseOutput`**, preserving all Milestone 1 & 2 early-game starter math (`+15 MW` Solar Array Lv 1, `+3/5s` Extractor Lv 1) while rewarding deeper single-planet investment at `Lv 2+`.
+- **Phase 1 Applied Scaling & Rounding Rules:**
+  - All existing scalable production buildings (`solar`, `ferrite_miner`, `silicate_extractor`, `volatile_harvester`, `space_elevator` lift cap, `solar_satellites`, `shipyard`) use `getScaledBuildingUnits(L, 0.25)` (`L + 0.25 × T(L - 1)` → `0, 1.00, 2.25, 3.75, 5.50...`, i.e., `+25%` per level).
+  - All build/research durations round **up** to the nearest **`30s`** via `roundUpDurationSeconds(...)` (`DURATION_ROUNDING_SECONDS = 30`).
+  - All production rates, power outputs, lift caps/upkeep, storage caps, drop budgets, and polynomial costs round **up** to the nearest **whole number** via `roundUpWhole(...)`.
 - Setting `stepBonus = 0` reduces cleanly to current linear building scaling (`1.00×`).
 - *(Note: Existing storage vaults `1 + L² + 2L` can also be expressed via triangular numbers as `1 + 2·T(L) + L`.)*
 
@@ -136,7 +140,7 @@ const TECH_DEFS = {
     requiresBuilding: null,
     requiresPlanets: null,
     maxLevel: 1,
-    baseDuration: 315, // Provisional; see §4.2
+    baseDuration: 330, // Provisional; see §4.2
     scalingCoeffs: [1],
     getDuration(level = 0) {
       return calculatePolynomialCost(this.baseDuration, this.scalingCoeffs, level);
@@ -186,7 +190,7 @@ const TECH_DEFS = {
   "activeTechBuilds": {
     "storage_logistics": {
       "progress": 120,
-      "duration": 315,
+      "duration": 330,
       "targetLevel": 1
     }
   },
@@ -262,10 +266,9 @@ flowchart TD
    - Every extractor upgrade through `Silicate Extractor Lv 3` (`1,870 Fer, 935 Sil`) and `Volatile Harvester Lv 3` (`2,618 Fer, 1,683 Sil, 748 Vol`) fits **under `3,400`** without `Storage Depot`, whereas `Space Elevator Lv 1` (`17,000 Fer, 12,750 Sil, 7,650 Vol`) strictly requires `Storage Depot Lv 2` (`30,600` cap).
    - Once `silicate_extraction` completes, the player can either research `storage_logistics` immediately while ramping `Silicate Extractor Lv 1 → 3` (expanding offline/idle buffer early), or push `volatiles` first and pick up `storage_logistics` while stockpiling for `Space Elevator`.
 4. **Natural Anchor for Future Repeatables:** `storage_logistics` provides a dedicated logistics/compression branch anchor while `silicate_extraction` / `volatiles` / `orbital_*` anchor extraction and orbital branches.
-5. **Provisional Timer Split:** Currently `silicates_and_storage` is `630s` (`10m 30s`). Two clean tuning options:
-   - **Option A (Near-neutral total time):** `silicate_extraction = 420s` (`7m`) + `storage_logistics = 315s` (`5m 15s`) (`735s` combined, faster first building unlock at `7m`!).
-   - **Option B (Preserve `630s` spine cadence):** `silicate_extraction = 630s` (`10m 30s`) + `storage_logistics = 315s` (`5m 15s`).
-   *(Recommend **Option A** so the player reaches `Silicate Extractor Lv 1` slightly sooner and experiences the 2-way tree split right away.)*
+5. **Timer Split (rounded up to nearest `30s`):** Previously `silicates_and_storage` was `630s` (`10m 30s`).
+   - **Option A (Implemented — near-neutral total time):** `silicate_extraction = 420s` (`7m`) + `storage_logistics = 330s` (`5m 30s`) (`750s` combined, faster first building unlock at `7m`!).
+   - **Option B (Preserve `630s` spine cadence):** `silicate_extraction = 630s` (`10m 30s`) + `storage_logistics = 330s` (`5m 30s`).
 
 ### 4.3 Seamless `v2` Save Migration (`silicates_and_storage` Backfill)
 

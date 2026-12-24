@@ -204,6 +204,8 @@
   let lastSurveySig = '';
   let selectedPlanetId = null;
   let activeSolarSubtab = 'station';
+  let techTreeResizeObserver = null;
+  let techTreeDrawRaf = null;
 
   const UI_TICK_INTERVAL_MS = 1000;
   const MIN_UI_TICK_INTERVAL_MS = 100;
@@ -445,9 +447,7 @@
   }
 
   function fmtRate(num) {
-    if (num >= 100) return `${num.toFixed(0)}`;
-    if (num >= 10) return `${num.toFixed(1)}`;
-    return `${num.toFixed(2)}`;
+    return Engine.roundUpWhole(num).toLocaleString();
   }
 
   function fmtDuration(seconds) {
@@ -1087,8 +1087,8 @@
 
   function updateStorageLine(planet, derived) {
     const pctEff = Math.round(derived.gridEfficiency * 100);
-    dom.powerDemand.textContent = derived.powerDemand.toFixed(1);
-    dom.powerSupply.textContent = derived.powerSupply.toFixed(1);
+    dom.powerDemand.textContent = Engine.roundUpWhole(derived.powerDemand).toLocaleString();
+    dom.powerSupply.textContent = Engine.roundUpWhole(derived.powerSupply).toLocaleString();
     dom.powerStatus.textContent = derived.isBrownout ? `Brownout ${pctEff}%` : '100%';
     dom.powerStatus.classList.toggle('is-brownout', derived.isBrownout);
     dom.powerStatus.classList.toggle('is-stable', !derived.isBrownout);
@@ -1098,13 +1098,13 @@
     dom.rateFerrite.textContent = `+${fmtRate(derived.ratesPerTick.ferrite)}/5s`;
     dom.rateFerrite.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.ferrite > 1e-6));
 
-    dom.silicatesItem.hidden = !(state.tech.silicates_and_storage || isUnlockAll);
+    dom.silicatesItem.hidden = !(Engine.getTechLevel(state, 'silicate_extraction') >= 1 || isUnlockAll);
     dom.resSilicates.textContent = fmt(planet.resources.silicates);
     dom.capSilicates.textContent = fmt(derived.caps.silicates);
     dom.rateSilicates.textContent = `+${fmtRate(derived.ratesPerTick.silicates)}/5s`;
     dom.rateSilicates.classList.toggle('is-overdrive-boosted', Boolean(derived.overdrive && derived.overdrive.silicates > 1e-6));
 
-    dom.volatilesItem.hidden = !(state.tech.volatiles || isUnlockAll);
+    dom.volatilesItem.hidden = !(Engine.getTechLevel(state, 'volatiles') >= 1 || isUnlockAll);
     dom.resVolatiles.textContent = fmt(planet.resources.volatiles);
     dom.capVolatiles.textContent = fmt(derived.caps.volatiles);
     dom.rateVolatiles.textContent = `+${fmtRate(derived.ratesPerTick.volatiles)}/5s`;
@@ -1116,6 +1116,7 @@
   function updateBuildings(planet, derived, orbitalDerived) {
     const activeBuilds = planet.activeBuilds || {};
     const liftEntry = orbitalDerived.planetUplifts[planet.id] || null;
+    const techMods = Engine.getTechModifiers(state);
 
     for (const id of Engine.BUILDING_ORDER) {
       const def = Engine.BUILDING_DEFS[id];
@@ -1139,12 +1140,13 @@
       }
 
       if (id === 'solar') {
-        const perLv = def.baseOutput * planet.multipliers.power;
+        const curMw = Engine.getSolarPowerSupply(level, planet.multipliers.power, techMods.solarOutputMult);
+        const nextMw = Engine.getSolarPowerSupply(level + 1, planet.multipliers.power, techMods.solarOutputMult);
         refs.primaryLabel.textContent = 'Output:';
-        refs.primaryValue.textContent = `+${(level * perLv).toFixed(1)} MW (+${perLv.toFixed(1)}/Lv)`;
+        refs.primaryValue.textContent = `+${curMw.toLocaleString()} MW (+${(nextMw - curMw).toLocaleString()} next Lv)`;
         refs.primaryValue.classList.remove('is-overdrive-boosted');
       } else if (id === 'storage_depot') {
-        const nextCap = Engine.getUnifiedStorageCap(level + 1);
+        const nextCap = Engine.getUnifiedStorageCap(level + 1, state);
         refs.primaryLabel.textContent = 'Capacity:';
         refs.primaryValue.textContent = `${fmt(derived.cap)} each (next: ${fmt(nextCap)})`;
         refs.primaryValue.classList.remove('is-overdrive-boosted');
@@ -1165,8 +1167,9 @@
           }
         }
         if (built && liftEntry) {
+          const nextLiftCap = Engine.getElevatorLiftCapPerTick(level + 1, state);
           refs.primaryLabel.textContent = 'Lift Cap:';
-          refs.primaryValue.textContent = `${fmtRate(liftEntry.liftCap.ferrite)} Fer / ${fmtRate(liftEntry.liftCap.silicates)} Sil / ${fmtRate(liftEntry.liftCap.volatiles)} Vol per 5s`;
+          refs.primaryValue.textContent = `${fmtRate(liftEntry.liftCap.ferrite)} Fer / ${fmtRate(liftEntry.liftCap.silicates)} Sil / ${fmtRate(liftEntry.liftCap.volatiles)} Vol per 5s (next: ${fmtRate(nextLiftCap.ferrite)} each)`;
         } else {
           refs.primaryLabel.textContent = 'Status:';
           refs.primaryValue.textContent = 'Awaiting Construction';
@@ -1174,12 +1177,26 @@
         refs.primaryValue.classList.remove('is-overdrive-boosted');
       } else {
         const resKey = def.outputResource;
-        const perLv = def.baseOutput * planet.multipliers[resKey] * derived.gridEfficiency;
         const isBrownout = Boolean(derived.isBrownout);
-        const od = isBrownout ? 0 : Engine.getBuildingOverdrive(planet, id);
-        const odMult = 1 + od;
+        const od = isBrownout ? 0 : Engine.getBuildingOverdrive(state, id, planet.id);
+        const curOut = Engine.getExtractorOutputPerTick(id, level, planet.multipliers[resKey], {
+          gridEfficiency: derived.gridEfficiency,
+          overdrive: od,
+          techMult: techMods.extractorOutputMult
+        });
+        const curUnboosted = Engine.getExtractorOutputPerTick(id, level, planet.multipliers[resKey], {
+          gridEfficiency: derived.gridEfficiency,
+          overdrive: 0,
+          techMult: techMods.extractorOutputMult
+        });
+        const nextUnboosted = Engine.getExtractorOutputPerTick(id, level + 1, planet.multipliers[resKey], {
+          gridEfficiency: derived.gridEfficiency,
+          overdrive: 0,
+          techMult: techMods.extractorOutputMult
+        });
+        const delta = Math.max(0, nextUnboosted - curUnboosted);
         refs.primaryLabel.textContent = 'Output:';
-        refs.primaryValue.textContent = `${fmtRate(level * perLv * odMult)}/5s (+${fmtRate(perLv)}/Lv)`;
+        refs.primaryValue.textContent = `${fmtRate(curOut)}/5s (+${fmtRate(delta)} next Lv)`;
         refs.primaryValue.classList.toggle('is-overdrive-boosted', level >= 1 && od > 1e-6);
 
         if (refs.overdrive) {
@@ -1272,9 +1289,10 @@
 
   function updateSolarTab(orbitalDerived) {
     const station = state.solarStation;
+    const techMods = Engine.getTechModifiers(state);
     const pctEff = Math.round(orbitalDerived.gridEfficiency * 100);
-    dom.stationPowerDemand.textContent = orbitalDerived.powerDemand.toFixed(1);
-    dom.stationPowerSupply.textContent = orbitalDerived.powerSupply.toFixed(1);
+    dom.stationPowerDemand.textContent = Engine.roundUpWhole(orbitalDerived.powerDemand).toLocaleString();
+    dom.stationPowerSupply.textContent = Engine.roundUpWhole(orbitalDerived.powerSupply).toLocaleString();
     dom.stationPowerStatus.textContent = orbitalDerived.isBrownout ? `Brownout ${pctEff}%` : '100%';
     dom.stationPowerStatus.classList.toggle('is-brownout', orbitalDerived.isBrownout);
     dom.stationPowerStatus.classList.toggle('is-stable', !orbitalDerived.isBrownout);
@@ -1318,10 +1336,12 @@
 
       refs.levelPill.textContent = `Lv ${level}`;
       if (id === 'solar_satellites') {
+        const curMw = Engine.getSatellitePowerSupply(level, techMods.solarOutputMult);
+        const nextMw = Engine.getSatellitePowerSupply(level + 1, techMods.solarOutputMult);
         refs.primaryLabel.textContent = 'Output:';
-        refs.primaryValue.textContent = `+${(level * def.baseOutput).toFixed(1)} MW (+${def.baseOutput.toFixed(1)}/Lv)`;
+        refs.primaryValue.textContent = `+${curMw.toLocaleString()} MW (+${(nextMw - curMw).toLocaleString()} next Lv)`;
       } else if (id === 'orbital_storage') {
-        const nextCap = Engine.getOrbitalStorageCap(level + 1);
+        const nextCap = Engine.getOrbitalStorageCap(level + 1, state);
         refs.primaryLabel.textContent = 'Capacity:';
         refs.primaryValue.textContent = `${fmt(orbitalDerived.cap)} each (next: ${fmt(nextCap)})`;
       } else if (id === 'orbital_drop_pods') {
@@ -1343,19 +1363,19 @@
         refs.primaryLabel.textContent = 'Drop Budget:';
         if (built) {
           const netBudget = orbitalDerived.dropBudget * Engine.DROP_DELIVERY_RATIO;
-          const nextBudget = Engine.getDropPodBudget(level + 1);
+          const nextBudget = Engine.getDropPodBudget(level + 1, state);
           refs.primaryValue.textContent = `${fmt(orbitalDerived.dropBudget)} gross (${fmt(netBudget)} net) / ${Engine.DROP_CYCLE_SECONDS}s (next: ${fmt(nextBudget)})`;
         } else {
-          refs.primaryValue.textContent = `${fmt(Engine.getDropPodBudget(1))} gross / ${Engine.DROP_CYCLE_SECONDS}s at Lv 1 (5% pod loss)`;
+          refs.primaryValue.textContent = `${fmt(Engine.getDropPodBudget(1, state))} gross / ${Engine.DROP_CYCLE_SECONDS}s at Lv 1 (5% pod loss)`;
         }
       } else if (id === 'shipyard') {
         refs.primaryLabel.textContent = 'Assembly:';
         if (level >= 1) {
-          const nextHp = Engine.SHIPYARD_HULL_POINTS_PER_TICK * (level + 1);
+          const nextHp = Engine.getShipyardBaseHullPointsPerTick(level + 1, techMods.shipyardHullMult);
           const brownoutNote = orbitalDerived.isBrownout ? ' (brownout)' : '';
-          refs.primaryValue.textContent = `${fmtRate(orbitalDerived.shipyardHpPerTick)} HP/5s${brownoutNote} (next: ${fmt(nextHp)} HP/5s)`;
+          refs.primaryValue.textContent = `${fmtRate(orbitalDerived.shipyardHpPerTick)} HP/5s${brownoutNote} (next: ${fmtRate(nextHp)} HP/5s)`;
         } else {
-          refs.primaryValue.textContent = `${Engine.SHIPYARD_HULL_POINTS_PER_TICK} HP/5s at Lv 1 (constant 20 MW/Lv)`;
+          refs.primaryValue.textContent = `${fmtRate(Engine.getShipyardBaseHullPointsPerTick(1, techMods.shipyardHullMult))} HP/5s at Lv 1 (constant 20 MW/Lv)`;
         }
       }
 
@@ -1827,25 +1847,25 @@
           dot: 'power',
           label: 'Power',
           mult: planetDef.multipliers.power,
-          rate: `${(Engine.BUILDING_DEFS.solar.baseOutput * planetDef.multipliers.power).toFixed(1)} MW/Lv`
+          rate: `${Engine.getSolarPowerSupply(1, planetDef.multipliers.power).toLocaleString()} MW at Lv 1`
         },
         {
           dot: 'ferrite',
           label: 'Fer',
           mult: planetDef.multipliers.ferrite,
-          rate: `${fmtRate(Engine.BUILDING_DEFS.ferrite_miner.baseOutput * planetDef.multipliers.ferrite)}/5s`
+          rate: `${fmtRate(Engine.getExtractorOutputPerTick('ferrite_miner', 1, planetDef.multipliers.ferrite))}/5s at Lv 1`
         },
         {
           dot: 'silicates',
           label: 'Sil',
           mult: planetDef.multipliers.silicates,
-          rate: `${fmtRate(Engine.BUILDING_DEFS.silicate_extractor.baseOutput * planetDef.multipliers.silicates)}/5s`
+          rate: `${fmtRate(Engine.getExtractorOutputPerTick('silicate_extractor', 1, planetDef.multipliers.silicates))}/5s at Lv 1`
         },
         {
           dot: 'volatiles',
           label: 'Vol',
           mult: planetDef.multipliers.volatiles,
-          rate: `${fmtRate(Engine.BUILDING_DEFS.volatile_harvester.baseOutput * planetDef.multipliers.volatiles)}/5s`
+          rate: `${fmtRate(Engine.getExtractorOutputPerTick('volatile_harvester', 1, planetDef.multipliers.volatiles))}/5s at Lv 1`
         }
       ];
 
@@ -2503,9 +2523,9 @@
         : 'Power: 0 MW (paused)';
       dropHeaderEls.meta.textContent = `Budget: ${fmt(orbitalDerived.dropBudget)} gross (${fmt(netBudget)} net) / ${orbitalDerived.dropCycleSeconds}s • ${drawNote} • 5% payload loss • Priority: top planet first`;
     } else if (dropHeaderEls && dropHeaderEls.hint) {
-      if (state.planets.length < 2 && !state.tech.orbital_drop_pods) {
+      if (state.planets.length < 2 && Engine.getTechLevel(state, 'orbital_drop_pods') < 1) {
         dropHeaderEls.hint.textContent = 'Colonize a 2nd planet to unlock Orbital Drop Pods research.';
-      } else if (!state.tech.orbital_drop_pods) {
+      } else if (Engine.getTechLevel(state, 'orbital_drop_pods') < 1) {
         dropHeaderEls.hint.textContent = 'Research Orbital Drop Pods on the Technology Tree tab to unlock automated cargo drops.';
       } else {
         dropHeaderEls.hint.textContent = 'Build Orbital Drop Pods Lv 1 on the Station tab to enable 30s cargo drops.';
@@ -2608,7 +2628,315 @@
     return count;
   }
 
+  function formatTechPrereqInfo(def) {
+    if (def.requiresBuilding) {
+      const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
+      const reqCount = def.requiresBuilding.count || 1;
+      if (reqCount > 1) {
+        const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
+        return {
+          met: curCount >= reqCount,
+          text: `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount})`
+        };
+      }
+      const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
+      return {
+        met: currentLv >= def.requiresBuilding.level,
+        text: `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} (best: Lv ${currentLv})`
+      };
+    }
+    if (def.requiresPlanets) {
+      const count = state.planets.length;
+      return {
+        met: count >= def.requiresPlanets,
+        text: `Requires: ${def.requiresPlanets} colonized planets (current: ${count})`
+      };
+    }
+    return { met: true, text: 'Prerequisites met' };
+  }
+
+  function scheduleTechTreeConnectors() {
+    if (techTreeDrawRaf !== null) {
+      cancelAnimationFrame(techTreeDrawRaf);
+    }
+    techTreeDrawRaf = requestAnimationFrame(() => {
+      techTreeDrawRaf = null;
+      drawTechTreeConnectors();
+    });
+  }
+
+  function drawTechTreeConnectors() {
+    const techPanel = document.getElementById('panel-tech');
+    if (!techPanel || techPanel.hidden) return;
+    const canvas = dom.techPanelContent.querySelector('.tech-tree-canvas');
+    const svg = canvas ? canvas.querySelector('.tech-tree-svg') : null;
+    if (!canvas || !svg) return;
+
+    const isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+    if (isMobile || canvas.offsetWidth === 0 || canvas.offsetHeight === 0) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const width = Math.ceil(canvas.offsetWidth);
+    const height = Math.ceil(canvas.offsetHeight);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+    const canvasRect = canvas.getBoundingClientRect();
+    const activeTechs = state.activeTechBuilds || {};
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const frag = document.createDocumentFragment();
+
+    const subtrees = canvas.querySelectorAll('.tech-subtree');
+    subtrees.forEach((subtree) => {
+      const parentNode = subtree.querySelector(':scope > .tech-node');
+      const childList = subtree.querySelector(':scope > .tech-children');
+      if (!parentNode || !childList) return;
+      const pRect = parentNode.getBoundingClientRect();
+      const x1 = pRect.left - canvasRect.left + pRect.width / 2;
+      const y1 = pRect.bottom - canvasRect.top;
+
+      const childSubtrees = childList.querySelectorAll(':scope > .tech-subtree');
+      childSubtrees.forEach((childSubtree) => {
+        const childNode = childSubtree.querySelector(':scope > .tech-node');
+        if (!childNode) return;
+        const cId = childNode.dataset.techId;
+        const cRect = childNode.getBoundingClientRect();
+        const x2 = cRect.left - canvasRect.left + cRect.width / 2;
+        const y2 = cRect.top - canvasRect.top;
+        const midY = y1 + (y2 - y1) / 2;
+
+        let d;
+        const dx = x2 - x1;
+        if (Math.abs(dx) < 2) {
+          d = `M ${x1} ${y1} L ${x2} ${y2}`;
+        } else {
+          const r = Math.min(8, Math.abs(dx) / 2, Math.abs(y2 - y1) / 4);
+          const dir = dx > 0 ? 1 : -1;
+          d = [
+            `M ${x1} ${y1}`,
+            `L ${x1} ${midY - r}`,
+            `Q ${x1} ${midY} ${x1 + dir * r} ${midY}`,
+            `L ${x2 - dir * r} ${midY}`,
+            `Q ${x2} ${midY} ${x2} ${midY + r}`,
+            `L ${x2} ${y2}`
+          ].join(' ');
+        }
+
+        const path = document.createElementNS(svgNs, 'path');
+        const cLevel = Engine.getTechLevel(state, cId);
+        const cActive = Boolean(activeTechs[cId]);
+        const cPrereqMet = Engine.isTechPrereqMet(state, cId, isUnlockAll);
+        let edgeClass = 'is-locked';
+        if (cLevel >= 1) edgeClass = 'is-researched';
+        else if (cActive || cPrereqMet) edgeClass = 'is-available';
+        path.setAttribute('class', `tech-edge ${edgeClass}`);
+        path.setAttribute('d', d);
+        frag.appendChild(path);
+      });
+    });
+
+    svg.innerHTML = '';
+    svg.appendChild(frag);
+  }
+
+  function createTechNodeCard(techId, activeTechs, slotFull) {
+    const def = Engine.TECH_DEFS[techId];
+    const level = Engine.getTechLevel(state, techId);
+    const isRepeatable = def.maxLevel > 1;
+    const maxed = level >= def.maxLevel;
+    const activeJob = activeTechs[techId] || null;
+    const prereqMet = Engine.isTechPrereqMet(state, techId, isUnlockAll);
+    const isFrontierLocked = !maxed && !activeJob && !prereqMet;
+    const researchable = Engine.canResearchTech(state, techId, isUnlockAll);
+
+    const classes = ['tech-node'];
+    if (maxed) classes.push('is-researched');
+    else if (isRepeatable) classes.push('is-repeatable');
+    if (activeJob) classes.push('is-researching');
+    else if (isFrontierLocked) classes.push('is-locked-frontier');
+    else if (!maxed) classes.push('is-available');
+
+    const node = document.createElement('article');
+    node.className = classes.join(' ');
+    node.dataset.techId = techId;
+
+    const info = document.createElement('div');
+    info.className = 'tech-info';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'tech-title-row';
+    const title = document.createElement('h2');
+    title.className = 'tech-title';
+    title.textContent = def.name;
+    const status = document.createElement('span');
+    if (maxed) {
+      status.className = 'tech-status researched';
+      status.textContent = isRepeatable ? `Max Lv ${level}` : 'Researched';
+    } else if (activeJob) {
+      status.className = 'tech-status researching';
+      status.textContent = isRepeatable ? `Lv ${level} • Active` : 'Researching';
+    } else if (isRepeatable && level >= 1) {
+      status.className = 'tech-status repeatable';
+      status.textContent = `Lv ${level}`;
+    } else if (prereqMet) {
+      status.className = 'tech-status ready';
+      status.textContent = 'Available';
+    } else {
+      status.className = 'tech-status locked';
+      status.textContent = 'Locked';
+    }
+    titleRow.append(title, status);
+
+    const desc = document.createElement('p');
+    desc.className = 'tech-desc';
+    desc.textContent = def.shortDesc;
+
+    info.append(titleRow, desc);
+
+    if (typeof def.getBonus === 'function') {
+      const bonusEl = document.createElement('span');
+      bonusEl.className = 'tech-bonus';
+      const curPct = Math.round(Number(def.getBonus(level) || 0) * 100);
+      if (maxed) {
+        bonusEl.textContent = `Bonus: +${curPct}%`;
+      } else {
+        const nextPct = Math.round(Number(def.getBonus(level + 1) || 0) * 100);
+        bonusEl.textContent = `Bonus: +${curPct}% → +${nextPct}%`;
+      }
+      info.appendChild(bonusEl);
+    }
+
+    const prereqInfo = formatTechPrereqInfo(def);
+    const prereq = document.createElement('span');
+    prereq.className = `tech-prereq${prereqInfo.met ? ' is-met' : ''}`;
+    prereq.textContent = prereqInfo.text;
+    if (!maxed || def.requiresBuilding || def.requiresPlanets) {
+      info.appendChild(prereq);
+    }
+
+    const action = document.createElement('div');
+    action.className = 'tech-action';
+    if (maxed) {
+      const done = document.createElement('span');
+      done.className = 'tech-prereq is-met';
+      done.textContent = Array.isArray(def.unlocks) && def.unlocks.length > 0
+        ? `Unlocked: ${def.unlocks.join(', ')}`
+        : 'Max level reached';
+      action.appendChild(done);
+    } else if (activeJob) {
+      const progress = createProgressBar(`${def.name} research progress`);
+      progress.wrap.hidden = false;
+      const activeLabel = isRepeatable
+        ? `Researching Lv ${activeJob.targetLevel || (level + 1)} • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`
+        : `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`;
+      updateProgressBar(progress, activeLabel, activeJob.progress, activeJob.duration);
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-secondary tech-cancel-btn interactive-scale';
+      cancelBtn.append(document.createTextNode('Cancel'));
+      const srCancel = document.createElement('span');
+      srCancel.className = 'sr-only';
+      srCancel.textContent = ` ${def.name} research`;
+      cancelBtn.appendChild(srCancel);
+      cancelBtn.addEventListener('click', () => {
+        const now = Date.now();
+        flushPendingTick(now);
+        if (Engine.cancelTechResearch(state, techId, now)) {
+          showToast(`Cancelled ${def.name} research.`);
+          renderTechPanel();
+          updateUI();
+          saveState();
+        }
+      });
+      action.append(progress.wrap, cancelBtn);
+    } else if (isFrontierLocked) {
+      const lockedLabel = document.createElement('span');
+      lockedLabel.className = 'tech-locked-label';
+      lockedLabel.textContent = 'Locked';
+      action.appendChild(lockedLabel);
+    } else {
+      const hasCost = def.cost && Object.keys(def.cost).length > 0;
+      if (hasCost) {
+        const costList = document.createElement('div');
+        costList.className = 'cost-list';
+        const activePlanet = Engine.getActivePlanet(state);
+        renderCostChips(costList, def.cost, activePlanet ? activePlanet.resources : {});
+        action.appendChild(costList);
+      }
+
+      const dur = Engine.getTechDuration(state, techId);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary tech-research-btn interactive-scale';
+      btn.disabled = !researchable;
+      const btnLabel = isRepeatable
+        ? `Research Lv ${level + 1} (${fmtDuration(dur)})`
+        : `Research (${fmtDuration(dur)})`;
+      btn.append(document.createTextNode(btnLabel));
+      const srName = document.createElement('span');
+      srName.className = 'sr-only';
+      srName.textContent = ` — ${def.name}`;
+      btn.appendChild(srName);
+      btn.addEventListener('click', () => {
+        const now = Date.now();
+        flushPendingTick(now);
+        if (Engine.startTechResearch(state, techId, now, isUnlockAll)) {
+          renderTechPanel();
+          updateUI();
+          saveState();
+        }
+      });
+
+      const slotHint = document.createElement('span');
+      slotHint.className = 'tech-slot-hint';
+      slotHint.textContent = 'Research slot busy';
+      slotHint.hidden = !slotFull;
+
+      action.append(btn, slotHint);
+    }
+
+    node.append(info, action);
+    return node;
+  }
+
+  function renderTechSubtree(techId, activeTechs, slotFull) {
+    const li = document.createElement('li');
+    li.className = 'tech-subtree';
+    li.dataset.subtreeId = techId;
+    li.appendChild(createTechNodeCard(techId, activeTechs, slotFull));
+
+    const childIds = (Engine.TECH_CHILDREN[techId] || []).filter((cId) =>
+      isUnlockAll ||
+      Engine.getTechLevel(state, cId) >= 1 ||
+      Boolean(activeTechs[cId]) ||
+      Engine.isTechParentMet(state, cId, false)
+    );
+    if (childIds.length > 0) {
+      const childrenList = document.createElement('ul');
+      childrenList.className = 'tech-children';
+      childrenList.setAttribute('role', 'list');
+      for (const cId of childIds) {
+        childrenList.appendChild(renderTechSubtree(cId, activeTechs, slotFull));
+      }
+      li.appendChild(childrenList);
+    }
+    return li;
+  }
+
   function renderTechPanel() {
+    if (techTreeResizeObserver) {
+      techTreeResizeObserver.disconnect();
+      techTreeResizeObserver = null;
+    }
+    if (techTreeDrawRaf !== null) {
+      cancelAnimationFrame(techTreeDrawRaf);
+      techTreeDrawRaf = null;
+    }
+
     const hadFocusInside = dom.techPanelContent.contains(document.activeElement);
     const activeNode = hadFocusInside && document.activeElement && document.activeElement.closest
       ? document.activeElement.closest('.tech-node[data-tech-id]')
@@ -2618,156 +2946,60 @@
     dom.techPanelContent.innerHTML = '';
 
     const activeTechs = state.activeTechBuilds || {};
-    const visibleTechs = Engine.TECH_ORDER.filter((techId) =>
-      isUnlockAll || state.tech[techId] || activeTechs[techId] || Engine.isTechPrereqMet(state, techId, false)
+    const activeCount = Engine.getActiveResearchCount(state);
+    const maxConcurrent = Engine.getMaxConcurrentResearch(state);
+    const slotFull = activeCount >= maxConcurrent;
+
+    const header = document.createElement('div');
+    header.className = 'tech-tree-header';
+    const labPill = document.createElement('span');
+    labPill.className = `tech-lab-pill${slotFull ? ' is-busy' : ''}`;
+    labPill.textContent = `Research Lab • ${activeCount} / ${maxConcurrent} Active`;
+    header.appendChild(labPill);
+    dom.techPanelContent.appendChild(header);
+
+    const visibleRoots = Engine.TECH_ROOTS.filter((rootId) =>
+      isUnlockAll ||
+      Engine.getTechLevel(state, rootId) >= 1 ||
+      Boolean(activeTechs[rootId]) ||
+      Engine.isTechPrereqMet(state, rootId, false)
     );
 
-    const chain = document.createElement('div');
-    chain.className = 'tech-chain';
+    if (visibleRoots.length > 0) {
+      const viewport = document.createElement('div');
+      viewport.className = 'tech-tree-viewport';
+      const canvas = document.createElement('div');
+      canvas.className = 'tech-tree-canvas';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'tech-tree-svg');
+      svg.setAttribute('aria-hidden', 'true');
+      const rootsList = document.createElement('ul');
+      rootsList.className = 'tech-tree-roots';
+      rootsList.setAttribute('role', 'list');
 
-    visibleTechs.forEach((techId, index) => {
-      const def = Engine.TECH_DEFS[techId];
-      const researched = Boolean(state.tech[techId]);
-      const activeJob = activeTechs[techId] || null;
-      const affordable = Engine.canResearchTech(state, techId, isUnlockAll);
-
-      const node = document.createElement('article');
-      node.className = `tech-node${researched ? ' is-researched' : ' is-available'}`;
-      node.dataset.techId = techId;
-
-      const info = document.createElement('div');
-      info.className = 'tech-info';
-
-      const titleRow = document.createElement('div');
-      titleRow.className = 'tech-title-row';
-      const title = document.createElement('h2');
-      title.className = 'tech-title';
-      title.textContent = def.name;
-      const status = document.createElement('span');
-      status.className = `tech-status ${researched ? 'researched' : 'ready'}`;
-      status.textContent = researched ? 'Researched' : (activeJob ? 'Researching' : 'Available');
-      titleRow.append(title, status);
-
-      const desc = document.createElement('p');
-      desc.className = 'tech-desc';
-      desc.textContent = def.shortDesc;
-
-      const prereq = document.createElement('span');
-      if (def.requiresBuilding) {
-        const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
-        const reqCount = def.requiresBuilding.count || 1;
-        if (reqCount > 1) {
-          const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
-          prereq.className = `tech-prereq${curCount >= reqCount ? ' is-met' : ''}`;
-          prereq.textContent = `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount})`;
-        } else {
-          const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
-          prereq.className = `tech-prereq${currentLv >= def.requiresBuilding.level ? ' is-met' : ''}`;
-          prereq.textContent = `Requires: ${reqBuilding.name} Lv ${def.requiresBuilding.level} (best: Lv ${currentLv})`;
-        }
-      } else if (def.requiresPlanets) {
-        const count = state.planets.length;
-        prereq.className = `tech-prereq${count >= def.requiresPlanets ? ' is-met' : ''}`;
-        prereq.textContent = `Requires: ${def.requiresPlanets} colonized planets (current: ${count})`;
-      } else {
-        prereq.className = 'tech-prereq is-met';
-        prereq.textContent = 'Prerequisites met';
+      for (const rootId of visibleRoots) {
+        rootsList.appendChild(renderTechSubtree(rootId, activeTechs, slotFull));
       }
 
-      info.append(titleRow, desc, prereq);
+      canvas.append(svg, rootsList);
+      viewport.appendChild(canvas);
+      dom.techPanelContent.appendChild(viewport);
 
-      const action = document.createElement('div');
-      action.className = 'tech-action';
-      if (researched) {
-        const done = document.createElement('span');
-        done.className = 'tech-prereq is-met';
-        done.textContent = `Unlocked: ${def.unlocks.join(', ')}`;
-        action.appendChild(done);
-      } else {
-        const hasCost = def.cost && Object.keys(def.cost).length > 0;
-        let costList = null;
-        if (hasCost) {
-          costList = document.createElement('div');
-          costList.className = 'cost-list';
-          const activePlanet = Engine.getActivePlanet(state);
-          renderCostChips(costList, def.cost, activePlanet ? activePlanet.resources : {});
-        }
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-primary interactive-scale';
-        btn.disabled = !affordable;
-        btn.textContent = `Research (${fmtDuration(def.duration)})`;
-        btn.addEventListener('click', () => {
-          const now = Date.now();
-          flushPendingTick(now);
-          if (Engine.startTechResearch(state, techId, now, isUnlockAll)) {
-            renderTechPanel();
-            updateUI();
-            saveState();
-          }
-        });
-
-        const progress = createProgressBar(`${def.name} research progress`);
-        if (activeJob) {
-          if (costList) costList.hidden = true;
-          btn.hidden = true;
-          progress.wrap.hidden = false;
-          updateProgressBar(
-            progress,
-            `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`,
-            activeJob.progress,
-            activeJob.duration
-          );
-        }
-
-        if (costList) {
-          action.append(costList, btn, progress.wrap);
-        } else {
-          action.append(btn, progress.wrap);
-        }
+      if (window.ResizeObserver) {
+        techTreeResizeObserver = new ResizeObserver(() => scheduleTechTreeConnectors());
+        techTreeResizeObserver.observe(canvas);
       }
-
-      node.append(info, action);
-      chain.appendChild(node);
-
-      if (index < visibleTechs.length - 1) {
-        const connector = document.createElement('div');
-        connector.className = 'tech-connector';
-        connector.setAttribute('aria-hidden', 'true');
-        chain.appendChild(connector);
-      }
-    });
-
-    if (visibleTechs.length > 0) {
-      dom.techPanelContent.appendChild(chain);
-    }
-
-    const nextLocked = !isUnlockAll
-      ? Engine.TECH_ORDER.find((techId) => !state.tech[techId] && !activeTechs[techId] && !Engine.isTechPrereqMet(state, techId, false))
-      : null;
-
-    if (nextLocked) {
-      const def = Engine.TECH_DEFS[nextLocked];
-      const techReqMet = !def.requiresTech || Boolean(state.tech[def.requiresTech]);
+      scheduleTechTreeConnectors();
+    } else if (Engine.TECH_ROOTS.length > 0) {
+      const firstDef = Engine.TECH_DEFS[Engine.TECH_ROOTS[0]];
       const hint = document.createElement('div');
       hint.className = 'tech-hint-box';
-      if (techReqMet && def.requiresBuilding) {
-        const reqBuilding = Engine.BUILDING_DEFS[def.requiresBuilding.id];
-        const reqCount = def.requiresBuilding.count || 1;
-        if (reqCount > 1) {
-          const curCount = countPlanetsWithBuilding(def.requiresBuilding.id, def.requiresBuilding.level);
-          hint.textContent = `Build ${reqBuilding.name} Lv ${def.requiresBuilding.level} on ${reqCount} planets (current: ${curCount}) to unlock the next technology.`;
-        } else {
-          const currentLv = getMaxBuildingLevel(def.requiresBuilding.id);
-          hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${def.requiresBuilding.level} (best: Lv ${currentLv}) to unlock the next technology.`;
-        }
-      } else if (techReqMet && def.requiresPlanets) {
-        hint.textContent = def.requiresPlanets === 2
-          ? 'Colonize a 2nd planet to unlock the next technology.'
-          : `Colonize ${def.requiresPlanets} planets (current: ${state.planets.length}) to unlock the next technology.`;
+      if (firstDef && firstDef.requiresBuilding) {
+        const reqBuilding = Engine.BUILDING_DEFS[firstDef.requiresBuilding.id];
+        const currentLv = getMaxBuildingLevel(firstDef.requiresBuilding.id);
+        hint.textContent = `Upgrade ${reqBuilding.name} to Lv ${firstDef.requiresBuilding.level} (best: Lv ${currentLv}) to unlock the first technology.`;
       } else {
-        hint.textContent = 'Research the available technology above to unlock further research.';
+        hint.textContent = 'Fulfill prerequisites to unlock the first technology.';
       }
       dom.techPanelContent.appendChild(hint);
     }
@@ -2803,41 +3035,61 @@
 
   function updateTechPanelProgressOnly() {
     const techPanel = document.getElementById('panel-tech');
-    if (techPanel.hidden) return;
+    if (!techPanel || techPanel.hidden) return;
 
     const activeTechs = state.activeTechBuilds || {};
+    const activeCount = Engine.getActiveResearchCount(state);
+    const maxConcurrent = Engine.getMaxConcurrentResearch(state);
+    const slotFull = activeCount >= maxConcurrent;
+
+    const labPill = techPanel.querySelector('.tech-lab-pill');
+    if (labPill) {
+      labPill.textContent = `Research Lab • ${activeCount} / ${maxConcurrent} Active`;
+      labPill.classList.toggle('is-busy', slotFull);
+    }
+
     const activePlanet = Engine.getActivePlanet(state);
     const nodes = techPanel.querySelectorAll('.tech-node[data-tech-id]');
     nodes.forEach((node) => {
       const techId = node.dataset.techId;
-      if (!techId || state.tech[techId]) return;
+      if (!techId || Engine.isTechMaxed(state, techId)) return;
 
+      const def = Engine.TECH_DEFS[techId];
+      const level = Engine.getTechLevel(state, techId);
+      const isRepeatable = def && def.maxLevel > 1;
       const activeJob = activeTechs[techId] || null;
       const costList = node.querySelector('.cost-list');
-      const btn = node.querySelector('.tech-action button');
+      const researchBtn = node.querySelector('.tech-research-btn');
+      const slotHint = node.querySelector('.tech-slot-hint');
       const progressWrap = node.querySelector('.build-progress');
       const progressFill = node.querySelector('.build-progress-fill');
       const progressLabel = node.querySelector('.build-progress-label');
 
       if (activeJob && progressWrap && progressFill && progressLabel) {
-        if (costList) costList.hidden = true;
-        if (btn) btn.hidden = true;
         progressWrap.hidden = false;
+        const activeLabel = isRepeatable
+          ? `Researching Lv ${activeJob.targetLevel || (level + 1)} • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`
+          : `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`;
         updateProgressBar(
           { wrap: progressWrap, fill: progressFill, label: progressLabel },
-          `Researching • ${fmtDuration(activeJob.progress)} / ${fmtDuration(activeJob.duration)}`,
+          activeLabel,
           activeJob.progress,
           activeJob.duration
         );
-      } else if (btn) {
-        btn.disabled = !Engine.canResearchTech(state, techId, isUnlockAll);
-        const chips = node.querySelectorAll('.cost-chip');
-        const costEntries = Object.entries(Engine.TECH_DEFS[techId].cost);
-        chips.forEach((chip, idx) => {
-          const [key, amount] = costEntries[idx] || [];
-          if (!key) return;
-          chip.classList.toggle('is-short', ((activePlanet && activePlanet.resources[key]) || 0) + 1e-9 < amount);
-        });
+      } else if (researchBtn) {
+        researchBtn.disabled = !Engine.canResearchTech(state, techId, isUnlockAll);
+        if (slotHint) {
+          slotHint.hidden = !slotFull;
+        }
+        if (costList && def && def.cost) {
+          const chips = costList.querySelectorAll('.cost-chip');
+          const costEntries = Object.entries(def.cost);
+          chips.forEach((chip, idx) => {
+            const [key, amount] = costEntries[idx] || [];
+            if (!key) return;
+            chip.classList.toggle('is-short', ((activePlanet && activePlanet.resources[key]) || 0) + 1e-9 < amount);
+          });
+        }
       }
     });
   }
@@ -2848,7 +3100,7 @@
     if (ctx.isColonized && ctx.planet) {
       if (dom.planetColonizedView) dom.planetColonizedView.hidden = false;
       if (dom.planetUncolonizedView) dom.planetUncolonizedView.hidden = true;
-      const derived = Engine.getDerivedRates(ctx.planet);
+      const derived = Engine.getDerivedRates(state, ctx.planet.id);
       updateStorageLine(ctx.planet, derived);
       updateBuildings(ctx.planet, derived, orbitalDerived);
     } else if (ctx.planetDef) {
@@ -2878,7 +3130,7 @@
         shouldRenderTech = true;
       } else if (b.id === 'space_elevator' && b.level === 1) {
         const elevatorCount = state.planets.filter((p) => (p.buildings.space_elevator || 0) >= 1).length;
-        showToast(elevatorCount >= 2 && !state.tech.orbital_shipyard && state.tech.orbital_drop_pods
+        showToast(elevatorCount >= 2 && Engine.getTechLevel(state, 'orbital_shipyard') < 1 && Engine.getTechLevel(state, 'orbital_drop_pods') >= 1
           ? `${prefix}2nd Space Elevator built — Orbital Shipyard research available!`
           : `${prefix}Space Elevator reached Lv 1!`);
         shouldRenderTech = true;
@@ -2924,7 +3176,9 @@
 
     for (const t of result.completedTechs) {
       const def = Engine.TECH_DEFS[t.id];
-      showToast(`Research complete: ${def ? def.name : t.id}!`);
+      const name = def ? def.name : t.id;
+      const suffix = def && def.maxLevel > 1 && t.level ? ` Lv ${t.level}` : '';
+      showToast(`Research complete: ${name}${suffix}!`);
       shouldRenderTech = true;
     }
 
@@ -2965,10 +3219,10 @@
       : `Your colony ran automatically for ${fmtDuration(report.elapsedSec)} while you were away.`;
 
     const lines = [`<div>Ferrite Metal: <strong>+${fmt(report.gained.ferrite)}</strong></div>`];
-    if (state.tech.silicates_and_storage || isUnlockAll || report.gained.silicates > 0) {
+    if (Engine.getTechLevel(state, 'silicate_extraction') >= 1 || isUnlockAll || report.gained.silicates > 0) {
       lines.push(`<div>Silicates: <strong>+${fmt(report.gained.silicates)}</strong></div>`);
     }
-    if (state.tech.volatiles || isUnlockAll || report.gained.volatiles > 0) {
+    if (Engine.getTechLevel(state, 'volatiles') >= 1 || isUnlockAll || report.gained.volatiles > 0) {
       lines.push(`<div>Volatiles: <strong>+${fmt(report.gained.volatiles)}</strong></div>`);
     }
     if (report.lifted && (report.lifted.ferrite > 0 || report.lifted.silicates > 0 || report.lifted.volatiles > 0)) {
@@ -3006,7 +3260,8 @@
     if (report.completedTechs && report.completedTechs.length > 0) {
       const names = report.completedTechs.map((t) => {
         const def = Engine.TECH_DEFS[t.id];
-        return def ? def.name : t.id;
+        const name = def ? def.name : t.id;
+        return def && def.maxLevel > 1 && t.level ? `${name} Lv ${t.level}` : name;
       });
       lines.push(`<div>Completed Research: <strong>${names.join(', ')}</strong></div>`);
     }
@@ -3257,7 +3512,7 @@
         renderTechPanel();
         saveState();
         requestAnimationFrame(() => planetMarquee.sync());
-        if (state.planets.length === 2 && !state.tech.orbital_drop_pods) {
+        if (state.planets.length === 2 && Engine.getTechLevel(state, 'orbital_drop_pods') < 1) {
           showToast(`Colonized ${newPlanet.name} — Orbital Drop Pods research available!`);
         } else {
           showToast(`Colonized ${newPlanet.name}!`);
