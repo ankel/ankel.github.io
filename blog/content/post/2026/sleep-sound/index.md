@@ -13,7 +13,7 @@ tags:
 
 I have a newborn, which means my Youtube history is full of searches for white noise videos. And they work very well to put a baby to sleep. 
 
-Adding some Gemini-powered vibe coding into the mix, allow me to present: [Baby sleep sound](https://ankel.github.io/apps/sleep-sound/) is a single page app white noise generator. Better yet, it's actually a single HTML file and can be opened locally (still need internet since it uses some Tailwind CSS though).
+Adding some Gemini-powered vibe coding into the mix, allow me to present: [Baby sleep sound](/apps/sleep-sound/) is a single page app white noise generator. Better yet, it's actually a single HTML file and can be opened locally (still need internet since it uses some Tailwind CSS though).
 
 ## How it works
 

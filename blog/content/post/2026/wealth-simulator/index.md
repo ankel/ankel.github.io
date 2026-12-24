@@ -9,7 +9,7 @@ tags:
     - vibe-coding
 ---
 
-I spent a weekend (one afternoon and one morning, to be specific) playing with Gemini. The result: [Wealth Simulator](https://ankel.github.io/apps/wealth-simulator/)
+I spent a weekend (one afternoon and one morning, to be specific) playing with Gemini. The result: [Wealth Simulator](/apps/wealth-simulator/)
 
 The goal of this app is to run 1,000 iteration of Monte Carlo simulation to see how the future may play out, based on some provided inputs. The inputs are rather straightforward but do let me know if anything can be improved.
 
