@@ -896,20 +896,6 @@ input:focus-visible,
   white-space: nowrap;
 }
 
-.build-rush-btn {
-  font-size: 0.78rem;
-  padding: 6px 12px;
-  color: #bae6fd;
-  background: rgba(14, 165, 233, 0.16);
-  border-color: rgba(56, 189, 248, 0.45);
-}
-
-.build-rush-btn:hover:not(:disabled) {
-  background: rgba(14, 165, 233, 0.28);
-  border-color: rgba(125, 211, 252, 0.75);
-  color: #ffffff;
-}
-
 /* Tech Tree Panel */
 .tech-tree-header {
   display: flex;

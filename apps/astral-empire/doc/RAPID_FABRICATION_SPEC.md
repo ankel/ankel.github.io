@@ -211,11 +211,11 @@ During an active build when the domain tech is unlocked, `.building-action-col` 
 ┌─ .building-action-col ───────────┐
 │ [ ████████░░░░░░░░░  03:45     ] │  <- .build-progress (MM:SS countdown)
 │   [ 357 Fer ] [ 230 Sil ] [102]  │  <- .cost-list (live positive-only rush chips)
-│ [         Rush (-50%)          ] │  <- .btn.btn-secondary.build-rush-btn
+│ [         Rush (-50%)          ] │  <- .btn.btn-primary.build-rush-btn
 └──────────────────────────────────┘
 ```
 
-- **Button Classes & Touch Target:** `.btn.btn-secondary.build-rush-btn.interactive-scale` (inherits `min-height: 44px` inside `@media (max-width: 720px)` per [`style.css`](../style.css#L2374-L2379)).
+- **Button Classes & Touch Target:** `.btn.btn-primary.build-rush-btn.interactive-scale` (inherits `min-height: 44px` inside `@media (max-width: 720px)` per [`style.css`](../style.css#L2374-L2379)).
 - **States & Accessibility:**
   - **Eligible & affordable:** enabled `Rush (-50%)`, `aria-label="Rush (-50%) — <Building Name> construction"`.
   - **Unaffordable:** disabled `Rush (-50%)` with `.cost-list` kept visible and short resources flagged `.is-short` so players can see what is missing and watch the cost tick down into range.
@@ -272,7 +272,7 @@ When `activeShipBuild` is active and `slipway_flash_welding` is unlocked (or `?u
 
 | Area | Symbols & Lines | Planned Change |
 | :--- | :--- | :--- |
-| **Building Row Shell** | [`createBuildingRowShell`](../app.js#L861-L920) | Add `rushBtn` (`.btn.btn-secondary.build-rush-btn.interactive-scale`, initially `hidden`) inside `.building-action-col` below `progress.wrap` (reusing `costList` for live rush cost chips while an active build is rush-unlocked). |
+| **Building Row Shell** | [`createBuildingRowShell`](../app.js#L861-L920) | Add `rushBtn` (`.btn.btn-primary.build-rush-btn.interactive-scale`, initially `hidden`) inside `.building-action-col` below `progress.wrap` (reusing `costList` for live rush cost chips while an active build is rush-unlocked). |
 | **Planet & Station Click Handlers** | [`buildRowsOnce`](../app.js#L1111-L1116), [`buildStationRowsOnce`](../app.js#L1163-L1165) | Wire `rushBtn` clicks through [`performAction`](../app.js#L577-L602) calling `Engine.rushBuildingUpgrade` / `Engine.rushStationBuildingUpgrade` (with toast feedback). |
 | **Active Build Action Area** | [`updateBuildActionArea`](../app.js#L1250-L1273), [`updateBuildings`](../app.js#L1421-L1429), [`updateSolarTab`](../app.js#L1516-L1523) | Pass `rushQuote` and `buildingName`; when `activeJob && rushQuote.unlocked`, display live ticking `rushQuote.displayCost` chips and `rushBtn` with accurate `disabled`, `title`, and `aria-label` states. |
 | **Shipyard Slipway Rush Row** | [`ensureShipyardShell`](../app.js#L1608-L1623), [`updateShipyardPanel`](../app.js#L1776-L1793) | Add `.slipway-rush-row` (live Orbital Storage `.cost-list` + `Rush (-50%)` button) inside `progWrap`, wired through [`performAction`](../app.js#L577-L602) calling `Engine.rushShipBuild`. |

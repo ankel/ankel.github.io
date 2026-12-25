@@ -914,7 +914,7 @@
     actionBtn.className = 'btn btn-primary interactive-scale';
     const rushBtn = document.createElement('button');
     rushBtn.type = 'button';
-    rushBtn.className = 'btn btn-secondary build-rush-btn interactive-scale';
+    rushBtn.className = 'btn btn-primary build-rush-btn interactive-scale';
     rushBtn.textContent = 'Rush (-50%)';
     rushBtn.setAttribute('aria-label', `Rush (-50%) — ${name} construction`);
     rushBtn.hidden = true;
@@ -1716,7 +1716,7 @@
     rushCostList.className = 'cost-list';
     const rushBtn = document.createElement('button');
     rushBtn.type = 'button';
-    rushBtn.className = 'btn btn-secondary build-rush-btn interactive-scale';
+    rushBtn.className = 'btn btn-primary build-rush-btn interactive-scale';
     rushBtn.textContent = 'Rush (-50%)';
     rushBtn.addEventListener('click', handleRushShipBuild);
     rushRow.append(rushCostList, rushBtn);
