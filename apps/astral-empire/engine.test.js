@@ -20,6 +20,9 @@ const {
   STARTER_ORBITAL_STOCKPILE,
   ELEVATOR_UPKEEP_RATIO,
   ELEVATOR_LIFT_CAP_RATIO,
+  DURATION_ROUNDING_SECONDS,
+  BUILDING_OUTPUT_TRIANGULAR_STEP,
+  DEFAULT_MAX_CONCURRENT_RESEARCH,
   TIER_1_TECH_IDS,
   OVERDRIVE_BUILDING_IDS,
   OVERDRIVE_MAX,
@@ -40,14 +43,31 @@ const {
   BUILDING_SCALING_COEFFS,
   BUILDING_DEFS,
   STATION_BUILDING_DEFS,
+  TECH_ROOTS,
+  TECH_PARENTS,
+  TECH_CHILDREN,
+  TECH_EDGES,
   TECH_ORDER,
+  TECH_DEPTH,
+  TECH_LAYERS,
   TECH_DEFS,
   DEV_CHECKPOINTS,
+  roundWhole,
+  roundUpDurationSeconds,
+  getTriangularNumber,
+  calculateTriangularBonus,
+  calculateTriangularMultiplier,
+  getScaledBuildingUnits,
+  getSolarPowerSupply,
+  getExtractorOutputPerTick,
+  getSatellitePowerSupply,
+  getShipyardBaseHullPointsPerTick,
   getUnifiedStorageCap,
   getOrbitalStorageCap,
   getDropPodBudget,
   evaluatePolynomial,
   calculatePolynomialCost,
+  calculatePolynomialDuration,
   createRng,
   createSystemRng,
   generateRandomSeed,
@@ -106,6 +126,19 @@ const {
   getBuildingDuration,
   getStationBuildingCost,
   getStationBuildingDuration,
+  buildTechTreeIndex,
+  getNormalizedParentTechs,
+  getNormalizedParentTech,
+  getTechLevel,
+  isTechUnlocked,
+  isTechMaxed,
+  getTechDuration,
+  getTechModifiers,
+  getMaxConcurrentResearch,
+  getActiveResearchCount,
+  isTechParentsMet,
+  isTechParentMet,
+  isTechAnyParentMet,
   isBuildingUnlocked,
   isStationBuildingUnlocked,
   canUpgradeBuilding,
@@ -115,6 +148,7 @@ const {
   isTechPrereqMet,
   canResearchTech,
   startTechResearch,
+  cancelTechResearch,
   tick,
   simulateOfflineProgress,
   isFutureSaveVersion,
@@ -333,7 +367,7 @@ describe('AstralEngine — Power Grid, Elevator Toggle & Brownout Throttling', (
     assert.equal(rates.powerDemand, 2 * BUILDING_DEFS.ferrite_miner.powerDrawPerLevel);
     assert.equal(rates.gridEfficiency, 1);
     assert.equal(rates.isBrownout, false);
-    assert.equal(rates.ratesPerTick.ferrite, 2 * BUILDING_DEFS.ferrite_miner.baseOutput);
+    assert.equal(rates.ratesPerTick.ferrite, getExtractorOutputPerTick('ferrite_miner', 2, 1));
   });
 
   it('throttles production proportionally during brownout', () => {
@@ -349,7 +383,10 @@ describe('AstralEngine — Power Grid, Elevator Toggle & Brownout Throttling', (
     const rates = getDerivedRates(state);
     assert.equal(rates.isBrownout, true);
     assert.ok(Math.abs(rates.gridEfficiency - expectedEfficiency) < 1e-9);
-    assert.ok(Math.abs(rates.ratesPerTick.ferrite - BUILDING_DEFS.ferrite_miner.baseOutput * miners * expectedEfficiency) < 1e-9);
+    assert.equal(
+      rates.ratesPerTick.ferrite,
+      getExtractorOutputPerTick('ferrite_miner', miners, 1, { gridEfficiency: expectedEfficiency })
+    );
   });
 
   it('sheds Space Elevator MW demand when toggled OFF and skips warning for OFF elevator upgrades', () => {
@@ -438,21 +475,22 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
     const home = getActivePlanet(state);
     home.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
     home.buildings.solar = 1;
-    home.buildings.ferrite_miner = TECH_DEFS.silicates_and_storage.requiresBuilding.level;
+    home.buildings.ferrite_miner = TECH_DEFS.silicate_extraction.requiresBuilding.level;
     home.resources.ferrite = 0;
 
-    const dur = TECH_DEFS.silicates_and_storage.duration;
+    const dur = getTechDuration(state, 'silicate_extraction');
     const half = dur / 2;
 
-    assert.equal(startTechResearch(state, 'silicates_and_storage', 1000), true);
+    assert.equal(startTechResearch(state, 'silicate_extraction', 1000), true);
     tick(state, half, 1000 + half * 1000);
-    assert.equal(state.tech.silicates_and_storage, false);
-    assert.equal(state.activeTechBuilds.silicates_and_storage.progress, half);
+    assert.equal(state.tech.silicate_extraction, 0);
+    assert.equal(state.activeTechBuilds.silicate_extraction.progress, half);
 
     const done = tick(state, dur - half, 1000 + dur * 1000);
     assert.equal(done.completedTechs.length, 1);
-    assert.equal(state.tech.silicates_and_storage, true);
+    assert.equal(state.tech.silicate_extraction, 1);
     assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), true);
+    assert.equal(isBuildingUnlocked(state, 'storage_depot'), false);
     assert.equal(isBuildingUnlocked(state, 'volatile_harvester'), false);
   });
 
@@ -466,8 +504,8 @@ describe('AstralEngine — Parallel Build & Research Timers', () => {
 
     // Tech prereq met by colony even when homeworld is Lv 0
     colony.buildings.ferrite_miner = 3;
-    assert.equal(isTechPrereqMet(state, 'silicates_and_storage', false), true);
-    assert.equal(canResearchTech(state, 'silicates_and_storage', false), true);
+    assert.equal(isTechPrereqMet(state, 'silicate_extraction', false), true);
+    assert.equal(canResearchTech(state, 'silicate_extraction', false), true);
 
     // Switching active planet validates ID
     assert.equal(setActivePlanet(state, 'nonexistent'), false);
@@ -584,14 +622,14 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     // All Tier-1 resource extractors share the same baseOutput
     assert.equal(BUILDING_DEFS.silicate_extractor.baseOutput, BUILDING_DEFS.ferrite_miner.baseOutput);
     assert.equal(BUILDING_DEFS.volatile_harvester.baseOutput, BUILDING_DEFS.ferrite_miner.baseOutput);
-    const silProd = 3 * BUILDING_DEFS.silicate_extractor.baseOutput * 1.2;
-    const volProd = 3 * BUILDING_DEFS.volatile_harvester.baseOutput * 1.2;
+    const silProd = getExtractorOutputPerTick('silicate_extractor', 3, 1.2);
+    const volProd = getExtractorOutputPerTick('volatile_harvester', 3, 1.2);
 
     const cap = getUnifiedStorageCap(3);
     const upkeep = getElevatorUpkeepPerTick(1);
     const liftCap = getElevatorLiftCapPerTick(1);
-    assert.ok(Math.abs(upkeep.ferrite - ELEVATOR_UPKEEP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput) < 1e-9);
-    assert.ok(Math.abs(liftCap.ferrite - ELEVATOR_LIFT_CAP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput) < 1e-9);
+    assert.equal(upkeep.ferrite, roundWhole(ELEVATOR_UPKEEP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput, 1));
+    assert.equal(liftCap.ferrite, roundWhole(ELEVATOR_LIFT_CAP_RATIO * BUILDING_DEFS.ferrite_miner.baseOutput, 1));
 
     home.resources = { ferrite: cap, silicates: 1000, volatiles: 1000 };
     const preview = computeSpaceElevatorUplift(state);
@@ -643,31 +681,32 @@ describe('AstralEngine — Solar Station & Space Elevator Uplift', () => {
     for (const p of [pA, pB]) {
       p.multipliers = { power: 2, ferrite: 2, silicates: 2, volatiles: 2 };
       p.buildings.solar = 5;
-      p.buildings.ferrite_miner = 5; // 30/5s
+      p.buildings.ferrite_miner = 5;
       p.buildings.silicate_extractor = 5;
       p.buildings.volatile_harvester = 5;
-      p.buildings.space_elevator = 2; // liftCap ferrite = 4.5/5s
+      p.buildings.space_elevator = 2;
       p.elevatorEnabled = true;
       p.resources = { ferrite: cap, silicates: 100, volatiles: 100 };
     }
-    pA.buildings.space_elevator = 1; // liftCap ferrite = 2.25/5s (smaller than equal share!)
+    pA.buildings.space_elevator = 1; // smaller liftCap than equal share
 
     state.milestoneWon = true;
     unlockSolarStation(state);
     const orbCap = getOrbitalStorageCap(0);
     const liftCapA = getElevatorLiftCapPerTick(1).ferrite;
-    // Only 5.0 Fer of orbital headroom: equal share is 2.5, pA caps at 2.25, pB gets remaining 2.75
-    state.solarStation.resources = { ferrite: orbCap - 5.0, silicates: 0, volatiles: 0 };
+    const headroom = liftCapA * 2 + 1;
+    // Equal share exceeds liftCapA (e.g. headroom = 7, share = 3.5, pA caps at 3, pB gets 4)
+    state.solarStation.resources = { ferrite: orbCap - headroom, silicates: 0, volatiles: 0 };
 
     const res = tick(state, 5, 6000);
-    assert.ok(Math.abs(res.lifted.ferrite - 5.0) < 1e-9);
+    assert.ok(Math.abs(res.lifted.ferrite - headroom) < 1e-9);
     assert.ok(Math.abs(state.solarStation.resources.ferrite - orbCap) < 1e-9);
     const previewState = createNewGame('AE-UPLIFT-WF', 1000);
     previewState.planets = state.planets.map((p) => ({ ...p, resources: { ...p.resources }, buildings: { ...p.buildings } }));
-    previewState.solarStation = { ...state.solarStation, resources: { ferrite: orbCap - 5.0, silicates: 0, volatiles: 0 } };
+    previewState.solarStation = { ...state.solarStation, resources: { ferrite: orbCap - headroom, silicates: 0, volatiles: 0 } };
     const wf = computeSpaceElevatorUplift(previewState);
     assert.ok(Math.abs(wf.perPlanet[pA.id].lifted.ferrite - liftCapA) < 1e-9);
-    assert.ok(Math.abs(wf.perPlanet[pB.id].lifted.ferrite - (5.0 - liftCapA)) < 1e-9);
+    assert.ok(Math.abs(wf.perPlanet[pB.id].lifted.ferrite - (headroom - liftCapA)) < 1e-9);
   });
 
   it('pays Solar Station builds strictly from Orbital Storage and advances station timers in tick()', () => {
@@ -745,7 +784,7 @@ describe('AstralEngine — Offline Catch-Up, Strict v2 Save Validation & Unlock 
     assert.equal(isBuildingUnlocked(state, 'storage_depot', true), true);
     assert.equal(isTechPrereqMet(state, 'space_elevator', false), false);
     assert.equal(isTechPrereqMet(state, 'space_elevator', true), true);
-    assert.equal(state.tech.space_elevator, false);
+    assert.equal(state.tech.space_elevator, 0);
   });
 });
 
@@ -787,9 +826,13 @@ describe('AstralEngine — End-to-End Starter Playthrough', () => {
 
     function ensureStorageFor(cost) {
       while (true) {
-        const cap = getStorageCaps(home).ferrite;
+        const cap = getStorageCaps(state, home.id).ferrite;
         const maxNeeded = Math.max(0, ...Object.values(cost));
         if (cap >= maxNeeded) break;
+        if (!isBuildingUnlocked(state, 'storage_depot', false)) {
+          assert.equal(startTechResearch(state, 'storage_logistics', now), true);
+          waitForTech('storage_logistics');
+        }
         const dc = getBuildingCost(home, 'storage_depot');
         waitForCost(dc);
         assert.equal(startBuildingUpgrade(state, 'storage_depot', now), true);
@@ -799,7 +842,7 @@ describe('AstralEngine — End-to-End Starter Playthrough', () => {
 
     function ensurePowerFor(extraDemand) {
       while (true) {
-        const rates = getDerivedRates(home);
+        const rates = getDerivedRates(state, home.id);
         if (rates.powerSupply >= rates.powerDemand + extraDemand) break;
         const sc = getBuildingCost(home, 'solar');
         ensureStorageFor(sc);
@@ -817,8 +860,10 @@ describe('AstralEngine — End-to-End Starter Playthrough', () => {
     }
     assert.equal(state.techTabUnlocked, true);
 
-    assert.equal(startTechResearch(state, 'silicates_and_storage', now), true);
-    waitForTech('silicates_and_storage');
+    assert.equal(startTechResearch(state, 'silicate_extraction', now), true);
+    waitForTech('silicate_extraction');
+    assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), true);
+    assert.equal(isBuildingUnlocked(state, 'storage_depot'), false);
 
     for (let i = 0; i < 3; i++) {
       ensurePowerFor(BUILDING_DEFS.silicate_extractor.powerDrawPerLevel);
@@ -839,6 +884,14 @@ describe('AstralEngine — End-to-End Starter Playthrough', () => {
       waitForCost(c);
       assert.equal(startBuildingUpgrade(state, 'volatile_harvester', now), true);
       waitForBuild('volatile_harvester');
+    }
+
+    if (getTechLevel(state, 'storage_logistics') < 1) {
+      assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+      assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+      assert.equal(canResearchTech(state, 'space_elevator'), false);
+      assert.equal(startTechResearch(state, 'storage_logistics', now), true);
+      waitForTech('storage_logistics');
     }
 
     assert.equal(startTechResearch(state, 'space_elevator', now), true);
@@ -986,9 +1039,9 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
     assert.equal(home.buildings.space_elevator, 0);
     assert.equal(state.solarStation.unlocked, false);
 
-    for (const techId of TIER_1_TECH_IDS) assert.equal(state.tech[techId], true);
-    assert.equal(state.tech.orbital_drop_pods, false);
-    assert.equal(state.tech.orbital_shipyard, false);
+    for (const techId of TIER_1_TECH_IDS) assert.equal(state.tech[techId], 1);
+    assert.equal(state.tech.orbital_drop_pods, 0);
+    assert.equal(state.tech.orbital_shipyard, 0);
     for (const bId of BUILDING_ORDER) assert.equal(isBuildingUnlocked(state, bId, false), true);
     assert.equal(canUpgradeBuilding(state, 'space_elevator', false), true);
     assert.equal(wouldUpgradeExceedPower(state, 'space_elevator'), false);
@@ -1001,8 +1054,8 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
     const cap = getUnifiedStorageCap(3);
     assert.equal(state.milestoneWon, true);
     assert.equal(state.solarStation.unlocked, true);
-    assert.equal(state.tech.orbital_drop_pods, false);
-    assert.equal(state.tech.orbital_shipyard, false);
+    assert.equal(state.tech.orbital_drop_pods, 0);
+    assert.equal(state.tech.orbital_shipyard, 0);
     assert.equal(home.buildings.space_elevator, 1);
     assert.equal(home.elevatorEnabled, true);
     assert.equal(home.resources.ferrite, cap);
@@ -1025,7 +1078,7 @@ describe('AstralEngine — Dev Mode Checkpoints', () => {
       3 * BUILDING_DEFS.silicate_extractor.powerDrawPerLevel +
       3 * BUILDING_DEFS.volatile_harvester.powerDrawPerLevel +
       BUILDING_DEFS.space_elevator.powerDrawPerLevel;
-    const exactFourBoundary = (targetDemand - BASE_POWER_SUPPLY) / (4 * BUILDING_DEFS.solar.baseOutput);
+    const exactFourBoundary = (targetDemand - BASE_POWER_SUPPLY) / (getScaledBuildingUnits(4) * BUILDING_DEFS.solar.baseOutput);
 
     const zeroState = createNewGame('AE-SOLAR-ZERO', 1000);
     assert.equal(getRequiredSolarLevel(zeroState, BASE_POWER_SUPPLY), 0);
@@ -1274,7 +1327,10 @@ describe('AstralEngine — Overdrive', () => {
     approxEqual(getBuildingOverdrive(home, 'ferrite_miner'), OVERDRIVE_MAX);
 
     const boosted = getDerivedRates(home);
-    approxEqual(boosted.ratesPerTick.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX));
+    const expectedBoostedFerrite = getExtractorOutputPerTick('ferrite_miner', home.buildings.ferrite_miner, home.multipliers.ferrite, {
+      overdrive: OVERDRIVE_MAX
+    });
+    assert.equal(boosted.ratesPerTick.ferrite, expectedBoostedFerrite);
     approxEqual(boosted.ratesPerTick.silicates, baseline.ratesPerTick.silicates);
 
     const boostedUplift = computeSpaceElevatorUplift(state).perPlanet[home.id].wantLift.ferrite;
@@ -1284,7 +1340,7 @@ describe('AstralEngine — Overdrive', () => {
     // Verify actual 5s tick production matches boosted rate (minus active elevator upkeep) when below cap
     home.resources.ferrite = 0;
     const res = tick(state, 5, 126000);
-    approxEqual(res.gained.ferrite, baseline.ratesPerTick.ferrite * (1 + OVERDRIVE_MAX) - upkeepFerrite, 1e-6);
+    approxEqual(res.gained.ferrite, expectedBoostedFerrite - upkeepFerrite, 1e-6);
   });
 
   it('decays globally across planets at linear (2n-1)%/s with step-size invariance across zero crossings', () => {
@@ -1374,7 +1430,7 @@ describe('AstralEngine — Overdrive', () => {
     // while leaving colony Overdrive intact and unaffected in global count
     colony.overdrive.ferrite_miner = 0.15;
     assert.equal(getActiveOverdriveCount(state), 2);
-    home.activeBuilds.space_elevator = { progress: 4, duration: 5, targetLevel: 2 };
+    home.activeBuilds.space_elevator = { progress: 4, duration: 5, targetLevel: 3 };
     tick(state, 2, 3000);
     assert.equal(isPlanetBrownout(home), true);
     assert.equal(state.overdriveTarget, null);
@@ -1440,8 +1496,7 @@ describe('AstralEngine — Overdrive', () => {
     assert.equal(getBuildingOverdrive(sh, 'ferrite_miner'), 0);
 
     // Longer offline simulation grants zero Overdrive bonus
-    const baseline = getDerivedRates(home);
-    const normalRatesFerrite = baseline.ratesPerTick.ferrite / (1 + 0.4);
+    const normalRatesFerrite = getExtractorOutputPerTick('ferrite_miner', home.buildings.ferrite_miner, home.multipliers.ferrite);
     const upkeepFerrite = getElevatorUpkeepPerTick(home.buildings.space_elevator).ferrite;
     const longReport = simulateOfflineProgress(state, start + 10000);
     assert.equal(state.overdriveTarget, null);
@@ -1476,10 +1531,10 @@ describe('AstralEngine — Orbital Drop Pods', () => {
 
     // Completing research unlocks Station building (but not yet built)
     assert.equal(startTechResearch(state, 'orbital_drop_pods', start + 500), true);
-    const techDur = TECH_DEFS.orbital_drop_pods.duration;
+    const techDur = getTechDuration(state, 'orbital_drop_pods');
     const res = tick(state, techDur, start + 500 + techDur * 1000);
     assert.ok(res.completedTechs.some((t) => t.id === 'orbital_drop_pods'));
-    assert.equal(state.tech.orbital_drop_pods, true);
+    assert.equal(state.tech.orbital_drop_pods, 1);
     assert.equal(isStationBuildingUnlocked(state, 'orbital_drop_pods', false), true);
 
     // Power warning: baseline Station supply is 10 MW, Lv 1 Drop Pods draws 15 MW
@@ -1545,7 +1600,10 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.equal(fireRes.dropCycles, 1);
     assert.equal(state.solarStation.dropProgressSeconds, 0);
     assert.equal(state.tickAccumulator, 0);
-    const budget = getDropPodBudget(1); // 2,380
+    const budget = getDropPodBudget(1); // 357
+    assert.equal(budget, 357);
+    assert.equal(getDropPodBudget(2), 803);
+    assert.equal(getDropPodBudget(3), 1428);
     approxEqual(fireRes.droppedGross.ferrite + fireRes.droppedGross.silicates + fireRes.droppedGross.volatiles, budget, 1e-6);
     approxEqual(fireRes.dropped.ferrite, (budget / 3) * DROP_DELIVERY_RATIO, 1e-6);
     approxEqual(orbitB.resources.ferrite, BASE_FERRITE_TRICKLE * 7 + fireRes.dropped.ferrite, 1e-6);
@@ -1647,44 +1705,44 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.deepEqual(state.solarStation.dropPriorityOrder, [pC.id, pB.id, pA.id]);
     assert.deepEqual(state.planets.map((p) => p.orbit), ['a', 'b', 'c']);
 
-    // pC opts in only to Fer & Sil; Fer has only 190 free headroom (gross cap 200)
+    // pC opts in only to Fer & Sil; Fer has 57 free headroom (gross cap 60), Sil has 228 free headroom (gross cap 240)
     setPlanetDropReceiveFilter(state, pC.id, 'volatiles', false);
-    pC.resources = { ferrite: 3400 - 190, silicates: 3400 - 1900, volatiles: 0 }; // sil free=1900 -> gross cap 2000
+    pC.resources = { ferrite: 3400 - 57, silicates: 3400 - 228, volatiles: 0 };
     state.solarStation.resources = { ferrite: 3000, silicates: 3000, volatiles: 3000 };
 
     const totalFerBefore = state.stats.totalFerrite;
     const totalSilBefore = state.stats.totalSilicates;
     const totalVolBefore = state.stats.totalVolatiles;
 
-    // Check pure read-only plan at exact 190 Fer / 1900 Sil headroom on pC:
-    // Budget Lv 1 = 2,380 gross.
-    // pC: Fer capped at 200 gross (190 net), Sil capped at 2,000 gross (1,900 net) -> leftover 180 gross cascades to pB!
-    // pB: all 3 resources eligible with 3,400 free headroom -> gets 60 gross each (57 net each).
+    // Check pure read-only plan at exact 57 Fer / 228 Sil headroom on pC:
+    // Budget Lv 1 = 357 gross.
+    // pC: Fer capped at 60 gross (57 net), Sil capped at 240 gross (228 net) -> leftover 57 gross cascades to pB!
+    // pB: all 3 resources eligible with 3,400 free headroom -> gets 19 gross each (18.05 net each).
     const plan = computeOrbitalDropPlan(state);
-    approxEqual(plan.perPlanet[pC.id].gross.ferrite, 200, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].net.ferrite, 190, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].gross.silicates, 2000, 1e-6);
-    approxEqual(plan.perPlanet[pC.id].net.silicates, 1900, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].gross.ferrite, 60, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].net.ferrite, 57, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].gross.silicates, 240, 1e-6);
+    approxEqual(plan.perPlanet[pC.id].net.silicates, 228, 1e-6);
     assert.equal(plan.perPlanet[pC.id].gross.volatiles, 0);
     for (const key of RESOURCE_KEYS) {
-      approxEqual(plan.perPlanet[pB.id].gross[key], 60, 1e-6);
-      approxEqual(plan.perPlanet[pB.id].net[key], 57, 1e-6);
+      approxEqual(plan.perPlanet[pB.id].gross[key], 19, 1e-6);
+      approxEqual(plan.perPlanet[pB.id].net[key], 18.05, 1e-6);
     }
 
-    // Offset pC ferrite by 1 tick of lander trickle so Phase 4 sees exact 190 headroom after Phase 2 production
-    pC.resources.ferrite = 3400 - 190 - BASE_FERRITE_TRICKLE;
+    // Offset pC ferrite by 1 tick of lander trickle so Phase 4 sees exact 57 headroom after Phase 2 production
+    pC.resources.ferrite = 3400 - 57 - BASE_FERRITE_TRICKLE;
     state.solarStation.dropProgressSeconds = DROP_CYCLE_SECONDS - TICK_INTERVAL_SECONDS;
     const res = tick(state, TICK_INTERVAL_SECONDS, start + TICK_INTERVAL_SECONDS * 1000);
     assert.equal(res.dropCycles, 1);
     approxEqual(pC.resources.ferrite, 3400, 1e-6);
     approxEqual(pC.resources.silicates, 3400, 1e-6);
     assert.equal(pC.resources.volatiles, 0);
-    approxEqual(pB.resources.ferrite, 57 + BASE_FERRITE_TRICKLE, 1e-6);
-    approxEqual(pB.resources.silicates, 57, 1e-6);
-    approxEqual(pB.resources.volatiles, 57, 1e-6);
-    approxEqual(state.solarStation.resources.ferrite, 3000 - 260, 1e-6);
-    approxEqual(state.solarStation.resources.silicates, 3000 - 2060, 1e-6);
-    approxEqual(state.solarStation.resources.volatiles, 3000 - 60, 1e-6);
+    approxEqual(pB.resources.ferrite, 18.05 + BASE_FERRITE_TRICKLE, 1e-6);
+    approxEqual(pB.resources.silicates, 18.05, 1e-6);
+    approxEqual(pB.resources.volatiles, 18.05, 1e-6);
+    approxEqual(state.solarStation.resources.ferrite, 3000 - 79, 1e-6);
+    approxEqual(state.solarStation.resources.silicates, 3000 - 259, 1e-6);
+    approxEqual(state.solarStation.resources.volatiles, 3000 - 19, 1e-6);
 
     // Dropped cargo must NOT double-count in stats.total* (only 1 tick of lander trickle on pB + pC)
     approxEqual(state.stats.totalFerrite, totalFerBefore + BASE_FERRITE_TRICKLE * 2, 1e-6);
@@ -1730,8 +1788,8 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.equal(parseCheckpointId('3'), 3);
     assert.equal(state.milestoneWon, true);
     assert.equal(state.planets.length, 2);
-    assert.equal(state.tech.orbital_drop_pods, true);
-    assert.equal(state.tech.orbital_shipyard, false);
+    assert.equal(state.tech.orbital_drop_pods, 1);
+    assert.equal(state.tech.orbital_shipyard, 0);
     assert.equal(state.solarStation.buildings.solar_satellites, 1);
     assert.equal(state.solarStation.buildings.orbital_drop_pods, 1);
     assert.equal(state.solarStation.dropPodsEnabled, true);
@@ -1750,7 +1808,7 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     assert.deepEqual(restored.solarStation.dropPriorityOrder, [state.planets[1].id, state.planets[0].id]);
     assert.equal(restored.planets[1].dropReceiveFilter.ferrite, false);
     assert.equal(restored.solarStation.dropProgressSeconds, 17.5);
-    assert.equal(restored.tech.orbital_drop_pods, true);
+    assert.equal(restored.tech.orbital_drop_pods, 1);
 
     // Backfills older v2 save missing dropPriorityOrder and tech.orbital_drop_pods, clamps dropProgressSeconds
     const legacyV2 = JSON.parse(JSON.stringify(state));
@@ -1760,7 +1818,7 @@ describe('AstralEngine — Orbital Drop Pods', () => {
     const backfilled = validateLoadedState(legacyV2, start + 2000);
     assert.ok(backfilled);
     assert.deepEqual(backfilled.solarStation.dropPriorityOrder, backfilled.planets.map((p) => p.id));
-    assert.equal(backfilled.tech.orbital_drop_pods, false);
+    assert.equal(backfilled.tech.orbital_drop_pods, 0);
     assert.equal(backfilled.solarStation.dropProgressSeconds, DROP_CYCLE_SECONDS);
 
     // Immediate 30s drop cycle delivery on Checkpoint 3
@@ -1781,6 +1839,8 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
   it('requires 2 Space Elevators AND orbital_drop_pods tech to unlock Orbital Shipyard and Shipyard building', () => {
     const start = 1000;
     const state = createCheckpointGame(3, 'AE-SY-UNLOCK', start);
+    // Pause Drop Pods so orbital stock isn't drained below Shipyard Lv 1 cost during the 3,150s research tick
+    setDropPodsEnabled(state, false);
     assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), false);
     assert.equal(canResearchTech(state, 'orbital_shipyard', false), false);
     assert.equal(isStationBuildingUnlocked(state, 'shipyard', false), false);
@@ -1789,18 +1849,19 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
 
     // Build 2nd Space Elevator on Orbit b while orbital_drop_pods is NOT researched
     state.planets[1].buildings.space_elevator = 1;
-    state.tech.orbital_drop_pods = false;
+    state.tech.orbital_drop_pods = 0;
     assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), false);
     assert.equal(canResearchTech(state, 'orbital_shipyard', false), false);
 
     // With both prerequisites met, research unlocks Shipyard
-    state.tech.orbital_drop_pods = true;
+    state.tech.orbital_drop_pods = 1;
     assert.equal(isTechPrereqMet(state, 'orbital_shipyard', false), true);
     assert.equal(canResearchTech(state, 'orbital_shipyard', false), true);
     assert.equal(startTechResearch(state, 'orbital_shipyard', start + 500), true);
-    const res = tick(state, TECH_DEFS.orbital_shipyard.duration, start + 500 + TECH_DEFS.orbital_shipyard.duration * 1000);
+    const dur = getTechDuration(state, 'orbital_shipyard');
+    const res = tick(state, dur, start + 500 + dur * 1000);
     assert.ok(res.completedTechs.some((t) => t.id === 'orbital_shipyard'));
-    assert.equal(state.tech.orbital_shipyard, true);
+    assert.equal(state.tech.orbital_shipyard, 1);
     assert.equal(isStationBuildingUnlocked(state, 'shipyard', false), true);
     assert.equal(canUpgradeStationBuilding(state, 'shipyard', false), true);
   });
@@ -1808,7 +1869,7 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
   it('draws constant 20 MW/Lv even when idle and predicts brownout accurately', () => {
     const start = 1000;
     const state = createCheckpointGame(3, 'AE-SY-PWR', start);
-    state.tech.orbital_shipyard = true;
+    state.tech.orbital_shipyard = 1;
 
     // Checkpoint 3 has 35 MW supply (10 base + 25 sat) and 15 MW Drop Pods Lv 1 active
     assert.equal(wouldStationUpgradeExceedPower(state, 'shipyard'), false);
@@ -1951,37 +2012,46 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     assert.equal(state.solarStation.ships.colony_ship, 2);
     assert.equal(state.solarStation.activeShipBuild, null);
 
-    // Overshoot HP rollover: Shipyard Lv 7 -> 70 HP/5s; 18 ticks = 1260 HP -> Ship #1 finishes, 60 HP rolls into Ship #2
+    // Overshoot HP rollover: Shipyard Lv 7 -> 123 HP/5s (triangular +25%/Lv); 10 ticks = 1230 HP -> Ship #1 finishes, 30 HP rolls into Ship #2
     const overshoot = createCheckpointGame(4, 'AE-SY-OVER', start);
     setDropPodsEnabled(overshoot, false);
     for (const p of overshoot.planets) setSpaceElevatorEnabled(overshoot, false, p.id);
     overshoot.solarStation.buildings.solar_satellites = 10; // keep 100% power
-    overshoot.solarStation.buildings.shipyard = 7; // 140 MW draw vs 260 MW supply
+    overshoot.solarStation.buildings.shipyard = 7; // 140 MW draw
+    const lv7Hp = getShipyardBaseHullPointsPerTick(7);
+    assert.ok(lv7Hp > 7 * SHIPYARD_HULL_POINTS_PER_TICK);
+    assert.equal(getShipyardHullPointsPerTick(overshoot), lv7Hp);
     overshoot.solarStation.resources = {
       ferrite: cost.ferrite * 10,
       silicates: cost.silicates * 10,
       volatiles: cost.volatiles * 10
     };
     for (let i = 0; i < 7; i++) queueShipBuild(overshoot, 'colony_ship', start);
-    const rOver = tick(overshoot, 18 * 5, start + 90_000);
+    const ticksToFirst = Math.ceil(SHIP_DEFS.colony_ship.hullPoints / lv7Hp);
+    const expectedRollover = ticksToFirst * lv7Hp - SHIP_DEFS.colony_ship.hullPoints;
+    const rOver = tick(overshoot, ticksToFirst * 5, start + ticksToFirst * 5000);
     assert.equal(rOver.completedShips.length, 1);
     assert.equal(overshoot.solarStation.ships.colony_ship, 1);
     assert.ok(overshoot.solarStation.activeShipBuild);
-    approxEqual(overshoot.solarStation.activeShipBuild.hullPoints, 60, 1e-6);
+    approxEqual(overshoot.solarStation.activeShipBuild.hullPoints, expectedRollover, 1e-6);
 
-    // 7 Colony Ships (8,400 HP total) at 70 HP/tick finish in exact 120 ticks with zero wasted HP
-    const rRest = tick(overshoot, (120 - 18) * 5, start + 600_000);
+    // Remaining total HP across 7 ships finishes with exact rollover conservation
+    const totalHp7 = 7 * SHIP_DEFS.colony_ship.hullPoints;
+    const totalTicks7 = Math.ceil(totalHp7 / lv7Hp);
+    const rRest = tick(overshoot, (totalTicks7 - ticksToFirst) * 5, start + totalTicks7 * 5000);
     assert.equal(rRest.completedShips.length, 6);
     assert.equal(overshoot.solarStation.ships.colony_ship, 7);
     assert.equal(overshoot.solarStation.activeShipBuild, null);
     assert.equal(overshoot.solarStation.shipQueue.length, 0);
 
-    // Multi-ship single-tick swarm rollover: Shipyard Lv 300 -> 3,000 HP/5s completes 2 Colony Ships and leaves #3 at 600 HP
+    // Multi-ship single-tick swarm rollover: high-level Shipyard finishes 2 Colony Ships in 1 tick and rolls remainder into #3
     const swarm = createCheckpointGame(4, 'AE-SY-SWARM', start);
     setDropPodsEnabled(swarm, false);
     for (const p of swarm.planets) setSpaceElevatorEnabled(swarm, false, p.id);
-    swarm.solarStation.buildings.solar_satellites = 250; // 6,260 MW supply > 6,000 MW demand
-    swarm.solarStation.buildings.shipyard = 300;
+    swarm.solarStation.buildings.solar_satellites = 50; // keep 100% power
+    swarm.solarStation.buildings.shipyard = 45; // 900 MW draw
+    const lv45Hp = getShipyardBaseHullPointsPerTick(45);
+    assert.ok(lv45Hp > 2 * SHIP_DEFS.colony_ship.hullPoints && lv45Hp < 3 * SHIP_DEFS.colony_ship.hullPoints);
     swarm.solarStation.resources = {
       ferrite: cost.ferrite * 5,
       silicates: cost.silicates * 5,
@@ -1992,7 +2062,7 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     assert.equal(rSwarm.completedShips.length, 2);
     assert.equal(swarm.solarStation.ships.colony_ship, 2);
     assert.ok(swarm.solarStation.activeShipBuild);
-    approxEqual(swarm.solarStation.activeShipBuild.hullPoints, 600, 1e-6);
+    approxEqual(swarm.solarStation.activeShipBuild.hullPoints, lv45Hp - 2 * SHIP_DEFS.colony_ship.hullPoints, 1e-6);
     assert.equal(swarm.solarStation.shipQueue.length, 0);
 
     // Discard leftover HP when queue is empty OR next queued ship is unaffordable (no banked HP)
@@ -2008,15 +2078,15 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     };
     assert.equal(queueShipBuild(blocked, 'colony_ship', start).status, 'started');
     assert.equal(queueShipBuild(blocked, 'colony_ship', start).status, 'queued');
-    const rBlocked = tick(blocked, 18 * 5, start + 90_000);
+    const rBlocked = tick(blocked, ticksToFirst * 5, start + ticksToFirst * 5000);
     assert.equal(rBlocked.completedShips.length, 1);
     assert.equal(blocked.solarStation.activeShipBuild, null);
     assert.deepEqual(blocked.solarStation.shipQueue, ['colony_ship']);
     assert.deepEqual(blocked.solarStation.resources, { ferrite: 100, silicates: 100, volatiles: 100 });
-    // Later funding starts ship #2 with only that tick's 70 HP (no leftover 60 HP banked)
+    // Later funding starts ship #2 with only that tick's lv7Hp (no leftover HP banked)
     blocked.solarStation.resources = { ...cost };
-    tick(blocked, 5, start + 95_000);
-    approxEqual(blocked.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
+    tick(blocked, 5, start + (ticksToFirst + 1) * 5000);
+    approxEqual(blocked.solarStation.activeShipBuild.hullPoints, lv7Hp, 1e-6);
 
     // Empty-queue leftover discard
     const emptyTail = createCheckpointGame(4, 'AE-SY-EMPTY', start);
@@ -2025,23 +2095,24 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     emptyTail.solarStation.buildings.solar_satellites = 10;
     emptyTail.solarStation.buildings.shipyard = 7;
     queueShipBuild(emptyTail, 'colony_ship', start);
-    const rEmpty = tick(emptyTail, 18 * 5, start + 90_000);
+    const rEmpty = tick(emptyTail, ticksToFirst * 5, start + ticksToFirst * 5000);
     assert.equal(rEmpty.completedShips.length, 1);
     assert.equal(emptyTail.solarStation.activeShipBuild, null);
     emptyTail.solarStation.resources = { ...cost };
-    queueShipBuild(emptyTail, 'colony_ship', start + 90_000);
-    tick(emptyTail, 5, start + 95_000);
-    approxEqual(emptyTail.solarStation.activeShipBuild.hullPoints, 70, 1e-6);
+    queueShipBuild(emptyTail, 'colony_ship', start + ticksToFirst * 5000);
+    tick(emptyTail, 5, start + (ticksToFirst + 1) * 5000);
+    approxEqual(emptyTail.solarStation.activeShipBuild.hullPoints, lv7Hp, 1e-6);
 
     // Proportional brownout throttling: supply 35 MW, demand 15 + 40 = 55 MW -> eff = 35/55
     const brown = createCheckpointGame(4, 'AE-SY-BROWN', start);
     brown.solarStation.buildings.shipyard = 2; // 40 MW + 15 MW drop pods = 55 MW > 35 MW
     const eff = 35 / 55;
+    const expectedBrownHp = roundWhole(SHIPYARD_HULL_POINTS_PER_TICK * getScaledBuildingUnits(2) * eff);
     approxEqual(getStationPowerState(brown).gridEfficiency, eff, 1e-9);
-    approxEqual(getShipyardHullPointsPerTick(brown), 20 * eff, 1e-9);
+    assert.equal(getShipyardHullPointsPerTick(brown), expectedBrownHp);
     queueShipBuild(brown, 'colony_ship', start);
     tick(brown, 5, start + 5000);
-    approxEqual(brown.solarStation.activeShipBuild.hullPoints, 20 * eff, 1e-6);
+    approxEqual(brown.solarStation.activeShipBuild.hullPoints, expectedBrownHp, 1e-6);
   });
 
   it('maintains step-size invariance across a multi-ship queue', () => {
@@ -2079,8 +2150,8 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     assert.equal(state.planets.length, 2);
     assert.equal(state.planets[0].buildings.space_elevator, 1);
     assert.equal(state.planets[1].buildings.space_elevator, 1);
-    assert.equal(state.tech.orbital_drop_pods, true);
-    assert.equal(state.tech.orbital_shipyard, true);
+    assert.equal(state.tech.orbital_drop_pods, 1);
+    assert.equal(state.tech.orbital_shipyard, 1);
     assert.equal(state.solarStation.buildings.shipyard, 1);
     assert.deepEqual(state.solarStation.resources, { ferrite: 6000, silicates: 4000, volatiles: 4800 });
     assert.equal(state.solarStation.activeShipBuild, null);
@@ -2116,7 +2187,7 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     assert.ok(backfilled);
     assert.equal(backfilled.solarStation.activeShipBuild, null);
     assert.deepEqual(backfilled.solarStation.shipQueue, []);
-    assert.equal(backfilled.tech.orbital_shipyard, false);
+    assert.equal(backfilled.tech.orbital_shipyard, 0);
 
     // Offline catch-up reports completedShips
     const offState = createCheckpointGame(4, 'AE-SY-OFF', start);
@@ -2127,5 +2198,351 @@ describe('AstralEngine — Orbital Shipyard & Colony Ship Assembly', () => {
     assert.equal(offState.solarStation.ships.colony_ship, 2);
   });
 });
+
+describe('AstralEngine — Rounding & Generic Triangular Scaling (+25%/Lv)', () => {
+  it('rounds numbers to nearest whole (with optional minPositive), rounds durations up to 30s from exact products, and clamps invalid values', () => {
+    assert.equal(roundWhole(0), 0);
+    assert.equal(roundWhole(0, 1), 0);
+    assert.equal(roundWhole(-5), 0);
+    assert.equal(roundWhole(NaN), 0);
+    assert.equal(roundWhole(1e-12), 0);
+    assert.equal(roundWhole(2.25), 2);
+    assert.equal(roundWhole(3.25), 3);
+    assert.equal(roundWhole(3.5), 4);
+    assert.equal(roundWhole(6.75), 7);
+    assert.equal(roundWhole(11.25), 11);
+    assert.equal(roundWhole(0.3, 1), 1);
+
+    assert.equal(roundUpDurationSeconds(0), 0);
+    assert.equal(roundUpDurationSeconds(-10), 0);
+    assert.equal(roundUpDurationSeconds(30), 30);
+    assert.equal(roundUpDurationSeconds(30.0000000001), 30);
+    assert.equal(roundUpDurationSeconds(31), 60);
+    assert.equal(roundUpDurationSeconds(315), 330);
+    assert.equal(roundUpDurationSeconds(61, 60), 120);
+    // Durations round up directly from exact polynomial product without rounding down first
+    assert.equal(calculatePolynomialDuration(30, [1.005], 0), 60);
+
+    for (const id of BUILDING_ORDER) {
+      for (const lv of [0, 1, 2, 3]) {
+        const dur = BUILDING_DEFS[id].getDuration(lv);
+        assert.equal(dur % DURATION_ROUNDING_SECONDS, 0, `${id} Lv ${lv} duration ${dur} not multiple of ${DURATION_ROUNDING_SECONDS}s`);
+      }
+    }
+    for (const id of STATION_BUILDING_ORDER) {
+      for (const lv of [0, 1, 2, 3]) {
+        const dur = STATION_BUILDING_DEFS[id].getDuration(lv);
+        assert.equal(dur % DURATION_ROUNDING_SECONDS, 0, `${id} Lv ${lv} duration ${dur} not multiple of ${DURATION_ROUNDING_SECONDS}s`);
+      }
+    }
+    for (const id of TECH_ORDER) {
+      const dur = TECH_DEFS[id].getDuration(0);
+      assert.equal(dur % DURATION_ROUNDING_SECONDS, 0, `${id} duration ${dur} not multiple of ${DURATION_ROUNDING_SECONDS}s`);
+    }
+  });
+
+  it('computes generic triangular bonuses and multipliers for both techs (offset 0) and buildings (offset 1)', () => {
+    assert.equal(getTriangularNumber(-3), 0);
+    assert.equal(getTriangularNumber(0), 0);
+    assert.equal(getTriangularNumber(1), 1);
+    assert.equal(getTriangularNumber(2), 3);
+    assert.equal(getTriangularNumber(3), 6);
+    assert.equal(getTriangularNumber(4.9), 10);
+
+    // Strictly increasing marginal deltas for offset = 0 (repeatable tech style)
+    let prevDelta = 0;
+    for (let lv = 1; lv <= 5; lv++) {
+      const delta = calculateTriangularBonus(lv, 0.05, 0) - calculateTriangularBonus(lv - 1, 0.05, 0);
+      assert.ok(delta > prevDelta, `Expected increasing delta at Lv ${lv}`);
+      prevDelta = delta;
+    }
+    assert.ok(Math.abs(calculateTriangularMultiplier(2, 0.05, 0) - 1.15) < 1e-9);
+
+    // levelOffset = 1 preserves exact Lv 1 identity for existing buildings
+    assert.equal(calculateTriangularBonus(0, BUILDING_OUTPUT_TRIANGULAR_STEP, 1), 0);
+    assert.equal(calculateTriangularBonus(1, BUILDING_OUTPUT_TRIANGULAR_STEP, 1), 0);
+    assert.equal(calculateTriangularMultiplier(1, BUILDING_OUTPUT_TRIANGULAR_STEP, 1), 1);
+    assert.equal(getScaledBuildingUnits(0), 0);
+    assert.equal(getScaledBuildingUnits(1), 1);
+    assert.ok(Math.abs(getScaledBuildingUnits(2) - 2.25) < 1e-9);
+    assert.ok(Math.abs(getScaledBuildingUnits(3) - 3.75) < 1e-9);
+    assert.ok(Math.abs(getScaledBuildingUnits(4) - 5.5) < 1e-9);
+  });
+
+  it('preserves Lv 1 base outputs and yields strictly increasing marginal output deltas across existing buildings', () => {
+    assert.equal(getSolarPowerSupply(1, 1), BUILDING_DEFS.solar.baseOutput);
+    assert.equal(getExtractorOutputPerTick('ferrite_miner', 1, 1), BUILDING_DEFS.ferrite_miner.baseOutput);
+    assert.equal(getSatellitePowerSupply(1), STATION_BUILDING_DEFS.solar_satellites.baseOutput);
+    assert.equal(getShipyardBaseHullPointsPerTick(1), SHIPYARD_HULL_POINTS_PER_TICK);
+
+    // Expected triangular nearest-whole sequences for extractors (base=3) and Space Elevator lift cap (base=2.25)
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((l) => getExtractorOutputPerTick('ferrite_miner', l, 1)),
+      [3, 7, 11, 17, 23]
+    );
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((l) => getElevatorLiftCapPerTick(l).ferrite),
+      [2, 5, 8, 12, 17]
+    );
+    // Space Elevator upkeep stays >= 1 for Lv 1+ and <= worst-case 50% yield Lv 1 extractor output
+    assert.equal(getElevatorUpkeepPerTick(0).ferrite, 0);
+    assert.equal(getElevatorUpkeepPerTick(1).ferrite, 1);
+    assert.ok(getExtractorOutputPerTick('ferrite_miner', 1, 0.5) >= getElevatorUpkeepPerTick(1).ferrite);
+
+    const series = [
+      (l) => getSolarPowerSupply(l, 1),
+      (l) => getExtractorOutputPerTick('ferrite_miner', l, 1),
+      (l) => getElevatorLiftCapPerTick(l).ferrite,
+      (l) => getSatellitePowerSupply(l),
+      (l) => getShipyardBaseHullPointsPerTick(l)
+    ];
+    for (const fn of series) {
+      let prevStep = fn(1) - fn(0);
+      for (let lv = 2; lv <= 5; lv++) {
+        const curStep = fn(lv) - fn(lv - 1);
+        assert.ok(Number.isInteger(fn(lv)));
+        assert.ok(curStep >= prevStep, `Expected non-decreasing marginal step at Lv ${lv}: ${curStep} vs ${prevStep}`);
+        prevStep = curStep;
+      }
+      assert.ok(fn(5) > 5 * fn(1), 'Expected super-linear growth by Lv 5');
+    }
+  });
+});
+
+describe('AstralEngine — Branching Tech DAG, Concurrency, Repeatables & v2 Migration', () => {
+  it('maintains a valid acyclic DAG index with diamond convergence into space_elevator', () => {
+    const allIds = Object.keys(TECH_DEFS);
+    assert.ok(TECH_ROOTS.length >= 1);
+    assert.equal(TECH_ORDER.length, allIds.length);
+    assert.equal(new Set(TECH_ORDER).size, allIds.length);
+
+    // Every edge moves strictly forward in both topological order and longest-path depth
+    const orderIdx = new Map(TECH_ORDER.map((id, i) => [id, i]));
+    assert.ok(TECH_EDGES.length >= allIds.length - TECH_ROOTS.length);
+    for (const edge of TECH_EDGES) {
+      assert.ok(orderIdx.get(edge.from) < orderIdx.get(edge.to), `Edge ${edge.from} -> ${edge.to} violates topological order`);
+      assert.ok(TECH_DEPTH[edge.to] > TECH_DEPTH[edge.from], `Edge ${edge.from} -> ${edge.to} violates depth layering`);
+      assert.ok((TECH_CHILDREN[edge.from] || []).includes(edge.to));
+      assert.ok((TECH_PARENTS[edge.to] || []).some((p) => p.id === edge.from && p.level === edge.level));
+    }
+
+    // TECH_LAYERS partitions all tech IDs cleanly with no duplicates
+    const layeredIds = TECH_LAYERS.flat();
+    assert.equal(layeredIds.length, allIds.length);
+    assert.equal(new Set(layeredIds).size, allIds.length);
+    for (const rootId of TECH_ROOTS) {
+      assert.deepEqual(getNormalizedParentTechs(TECH_DEFS[rootId]), []);
+      assert.equal(getNormalizedParentTech(TECH_DEFS[rootId]), null);
+      assert.equal(TECH_DEPTH[rootId], 0);
+    }
+
+    // space_elevator converges both storage_logistics and volatiles at depth 2
+    assert.deepEqual(
+      TECH_PARENTS.space_elevator.map((p) => p.id).sort(),
+      ['storage_logistics', 'volatiles']
+    );
+    assert.equal(TECH_DEPTH.space_elevator, 2);
+
+    // Indexer fails fast on missing parent references and on cycles (even beneath a valid root)
+    assert.throws(() => buildTechTreeIndex({
+      a: { id: 'a', parentTechs: [{ id: 'missing', level: 1 }] }
+    }), /missing parentTech/);
+    assert.throws(() => buildTechTreeIndex({
+      root: { id: 'root', parentTechs: [] },
+      a: { id: 'a', parentTechs: [{ id: 'root', level: 1 }, { id: 'b', level: 1 }] },
+      b: { id: 'b', parentTechs: [{ id: 'a', level: 1 }] }
+    }), /cycle or unreachable/);
+
+    // First 1->2 branch: completing silicate_extraction unlocks silicate_extractor (not storage_depot)
+    const state = createNewGame('AE-SPLIT-1', 1000);
+    const home = getActivePlanet(state);
+    home.buildings.ferrite_miner = TECH_DEFS.silicate_extraction.requiresBuilding.level;
+    assert.equal(startTechResearch(state, 'silicate_extraction', 1000), true);
+    const d1 = getTechDuration(state, 'silicate_extraction');
+    tick(state, d1, 1000 + d1 * 1000);
+
+    assert.equal(getTechLevel(state, 'silicate_extraction'), 1);
+    assert.equal(isBuildingUnlocked(state, 'silicate_extractor'), true);
+    assert.equal(isBuildingUnlocked(state, 'storage_depot'), false);
+    assert.equal(isTechParentMet(state, 'storage_logistics'), true);
+    assert.equal(isTechPrereqMet(state, 'storage_logistics'), true);
+    assert.equal(isTechParentMet(state, 'volatiles'), true);
+    assert.equal(isTechPrereqMet(state, 'volatiles'), false);
+
+    // Multi-parent convergence gating on space_elevator
+    home.buildings.volatile_harvester = TECH_DEFS.space_elevator.requiresBuilding.level;
+    state.tech.volatiles = 1;
+    state.tech.storage_logistics = 0;
+    assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+    assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+    assert.equal(isTechPrereqMet(state, 'space_elevator'), false);
+    assert.equal(canResearchTech(state, 'space_elevator'), false);
+
+    // Reverse partial branch: storage_logistics alone is still insufficient
+    state.tech.volatiles = 0;
+    assert.equal(startTechResearch(state, 'storage_logistics', 2000 + d1 * 1000), true);
+    const d2 = getTechDuration(state, 'storage_logistics');
+    tick(state, d2, 2000 + (d1 + d2) * 1000);
+    assert.equal(getTechLevel(state, 'storage_logistics'), 1);
+    assert.equal(isBuildingUnlocked(state, 'storage_depot'), true);
+    assert.equal(isBuildingUnlocked(state, 'volatile_harvester'), false);
+    assert.equal(isTechAnyParentMet(state, 'space_elevator'), true);
+    assert.equal(isTechParentsMet(state, 'space_elevator'), false);
+    assert.equal(canResearchTech(state, 'space_elevator'), false);
+
+    // Both parent techs + building prereq unlock space_elevator
+    state.tech.volatiles = 1;
+    assert.equal(isTechParentsMet(state, 'space_elevator'), true);
+    assert.equal(isTechPrereqMet(state, 'space_elevator'), true);
+    assert.equal(canResearchTech(state, 'space_elevator'), true);
+  });
+
+  it('enforces configurable research concurrency (default 1) and supports cancelling active research', () => {
+    const state = createNewGame('AE-CONC-1', 1000);
+    const home = getActivePlanet(state);
+    state.tech.silicate_extraction = 1;
+    home.buildings.silicate_extractor = 3;
+    assert.equal(getMaxConcurrentResearch(state), DEFAULT_MAX_CONCURRENT_RESEARCH);
+    assert.equal(canResearchTech(state, 'storage_logistics'), true);
+    assert.equal(canResearchTech(state, 'volatiles'), true);
+
+    // Default concurrency 1 blocks sibling start until cancelled or completed
+    assert.equal(startTechResearch(state, 'storage_logistics', 1000), true);
+    assert.equal(getActiveResearchCount(state), 1);
+    assert.equal(canResearchTech(state, 'volatiles'), false);
+    assert.equal(startTechResearch(state, 'volatiles', 1000), false);
+
+    // Cancelling releases slot without granting the tech
+    assert.equal(cancelTechResearch(state, 'nonexistent', 1500), false);
+    assert.equal(cancelTechResearch(state, 'storage_logistics', 1500), true);
+    assert.equal(getActiveResearchCount(state), 0);
+    assert.equal(getTechLevel(state, 'storage_logistics'), 0);
+    assert.equal(canResearchTech(state, 'volatiles'), true);
+
+    // Increasing maxConcurrentResearch allows both sibling branches simultaneously
+    state.maxConcurrentResearch = 2;
+    assert.equal(getMaxConcurrentResearch(state), 2);
+    assert.equal(startTechResearch(state, 'storage_logistics', 2000), true);
+    assert.equal(startTechResearch(state, 'volatiles', 2000), true);
+    assert.equal(getActiveResearchCount(state), 2);
+
+    const shortDur = Math.min(getTechDuration(state, 'storage_logistics'), getTechDuration(state, 'volatiles'));
+    const longDur = Math.max(getTechDuration(state, 'storage_logistics'), getTechDuration(state, 'volatiles'));
+    tick(state, shortDur, 2000 + shortDur * 1000);
+    assert.equal(getTechLevel(state, 'storage_logistics'), 1);
+    assert.equal(getTechLevel(state, 'volatiles'), 0);
+    tick(state, longDur - shortDur, 2000 + longDur * 1000);
+    assert.equal(getTechLevel(state, 'volatiles'), 1);
+    assert.equal(getActiveResearchCount(state), 0);
+  });
+
+  it('supports repeatable research levels with escalating 30s-rounded durations and super-linear triangular modifiers', () => {
+    const def = TECH_DEFS.storage_logistics;
+    const orig = {
+      maxLevel: def.maxLevel,
+      scalingCoeffs: def.scalingCoeffs,
+      baseDuration: def.baseDuration,
+      modifierKey: def.modifierKey,
+      getBonus: def.getBonus
+    };
+    try {
+      def.maxLevel = 3;
+      def.baseDuration = 90;
+      def.scalingCoeffs = AstralEngine.STORAGE_SCALING_COEFFS;
+      def.modifierKey = 'extractorOutputMult';
+      def.getBonus = (lv) => calculateTriangularBonus(lv, 0.1, 0);
+
+      const state = createNewGame('AE-REPEAT-1', 1000);
+      const home = getActivePlanet(state);
+      home.multipliers = { power: 1, ferrite: 1, silicates: 1, volatiles: 1 };
+      home.buildings.solar = 1;
+      home.buildings.ferrite_miner = 3; // 3.75 * 3 = 11.25 base -> 11, 12, 15 across tech Lv 0/1/2
+      state.tech.silicate_extraction = 1;
+
+      const d0 = getTechDuration(state, 'storage_logistics');
+      assert.equal(d0, 90);
+      assert.equal(getTechModifiers(state).extractorOutputMult, 1);
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, 11);
+
+      assert.equal(startTechResearch(state, 'storage_logistics', 1000), true);
+      const r1 = tick(state, d0, 1000 + d0 * 1000);
+      assert.deepEqual(r1.completedTechs, [{ id: 'storage_logistics', level: 1 }]);
+      assert.equal(getTechLevel(state, 'storage_logistics'), 1);
+      assert.equal(isTechMaxed(state, 'storage_logistics'), false);
+      assert.ok(Math.abs(getTechModifiers(state).extractorOutputMult - 1.1) < 1e-9);
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundWhole(11.25 * 1.1));
+
+      const d1 = getTechDuration(state, 'storage_logistics');
+      assert.ok(d1 > d0 && d1 % DURATION_ROUNDING_SECONDS === 0);
+      assert.equal(startTechResearch(state, 'storage_logistics', 2000 + d0 * 1000), true);
+      const r2 = tick(state, d1, 2000 + (d0 + d1) * 1000);
+      assert.deepEqual(r2.completedTechs, [{ id: 'storage_logistics', level: 2 }]);
+      assert.equal(getTechLevel(state, 'storage_logistics'), 2);
+      assert.ok(Math.abs(getTechModifiers(state).extractorOutputMult - 1.3) < 1e-9);
+      assert.equal(getDerivedRates(state, home.id).ratesPerTick.ferrite, roundWhole(11.25 * 1.3));
+    } finally {
+      def.maxLevel = orig.maxLevel;
+      def.scalingCoeffs = orig.scalingCoeffs;
+      def.baseDuration = orig.baseDuration;
+      if (orig.modifierKey === undefined) delete def.modifierKey;
+      else def.modifierKey = orig.modifierKey;
+      if (orig.getBonus === undefined) delete def.getBonus;
+      else def.getBonus = orig.getBonus;
+    }
+  });
+
+  it('migrates legacy v2 silicates_and_storage booleans and in-flight jobs while clamping concurrency on load', () => {
+    const raw = createNewGame('AE-MIG-V2', 1000);
+    // Simulate legacy boolean save with silicates_and_storage researched
+    raw.tech = {
+      silicates_and_storage: true,
+      volatiles: true,
+      space_elevator: false,
+      orbital_drop_pods: false,
+      orbital_shipyard: false
+    };
+    delete raw.maxConcurrentResearch;
+    const migrated = validateLoadedState(JSON.parse(JSON.stringify(raw)), 2000);
+    assert.ok(migrated);
+    assert.equal(migrated.tech.silicate_extraction, 1);
+    assert.equal(migrated.tech.storage_logistics, 1);
+    assert.equal(migrated.tech.volatiles, 1);
+    assert.equal(migrated.tech.space_elevator, 0);
+    assert.equal(migrated.maxConcurrentResearch, DEFAULT_MAX_CONCURRENT_RESEARCH);
+
+    // Migrate in-flight legacy activeTechBuilds.silicates_and_storage onto silicate_extraction
+    const inflight = createNewGame('AE-MIG-JOB', 1000);
+    inflight.tech = { silicates_and_storage: false, volatiles: false, space_elevator: false };
+    inflight.activeTechBuilds = {
+      silicates_and_storage: { progress: 250, duration: 630 }
+    };
+    const migratedJob = validateLoadedState(JSON.parse(JSON.stringify(inflight)), 2000);
+    assert.ok(migratedJob);
+    assert.equal(migratedJob.tech.silicate_extraction, 0);
+    assert.equal(migratedJob.activeTechBuilds.silicates_and_storage, undefined);
+    assert.deepEqual(migratedJob.activeTechBuilds.silicate_extraction, {
+      progress: 250,
+      duration: TECH_DEFS.silicate_extraction.getDuration(0),
+      targetLevel: 1
+    });
+
+    // Concurrency cap enforced on tampered saves while higher configured maxConcurrentResearch round-trips
+    const dual = createNewGame('AE-MIG-CONC', 1000);
+    dual.tech.silicate_extraction = 1;
+    dual.maxConcurrentResearch = 1;
+    dual.activeTechBuilds = {
+      storage_logistics: { progress: 10, duration: 330, targetLevel: 1 },
+      volatiles: { progress: 20, duration: 1260, targetLevel: 1 }
+    };
+    const clamped = validateLoadedState(JSON.parse(JSON.stringify(dual)), 2000);
+    assert.equal(getActiveResearchCount(clamped), 1);
+
+    dual.maxConcurrentResearch = 2;
+    const allowed = validateLoadedState(JSON.parse(JSON.stringify(dual)), 2000);
+    assert.equal(allowed.maxConcurrentResearch, 2);
+    assert.equal(getActiveResearchCount(allowed), 2);
+  });
+});
+
 
 
