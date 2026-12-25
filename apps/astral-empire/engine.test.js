@@ -7,6 +7,7 @@ const {
   MAX_OFFLINE_SECONDS,
   BASE_POWER_SUPPLY,
   TICK_INTERVAL_SECONDS,
+  RUSH_MIN_REMAINING_SECONDS,
   BASE_FERRITE_TRICKLE,
   BASE_STORAGE_CAP,
   ORBITAL_STORAGE_MULTIPLIER,
@@ -145,6 +146,12 @@ const {
   startBuildingUpgrade,
   canUpgradeStationBuilding,
   startStationBuildingUpgrade,
+  getBuildingRushQuote,
+  getStationBuildingRushQuote,
+  getShipRushQuote,
+  rushBuildingUpgrade,
+  rushStationBuildingUpgrade,
+  rushShipBuild,
   isTechPrereqMet,
   getTechPrereqStatus,
   getTechNodeState,
@@ -2949,6 +2956,282 @@ describe('AstralEngine — Audit Fixes, Modifier Pipelines & Coupled Invariants'
     const rRec = tick(rec, 20, 21000);
     assert.equal(isPlanetBrownout(rec, rHome.id), false);
     assert.equal(rRec.lifted.ferrite, oneTickLift * 3);
+  });
+});
+
+describe('AstralEngine — Rapid Fabrication (Construction & Slipway Rush)', () => {
+  it('enforces pure tech-only DAG gating and planar layer ordering across depths 3-5', () => {
+    assert.equal(TECH_DEPTH.surface_auto_fabrication, 3);
+    assert.equal(TECH_DEPTH.zero_g_swarm_assembly, 4);
+    assert.equal(TECH_DEPTH.slipway_flash_welding, 5);
+    assert.deepEqual(Array.from(TECH_LAYERS[3]), ['orbital_drop_pods', 'surface_auto_fabrication']);
+    assert.deepEqual(Array.from(TECH_LAYERS[4]), ['orbital_shipyard', 'zero_g_swarm_assembly']);
+    assert.deepEqual(Array.from(TECH_LAYERS[5]), ['slipway_flash_welding']);
+
+    // Zero building/planet prerequisites required once parent tech(s) are met
+    const state = createNewGame('AE-RF-DAG', 1000);
+    state.tech.space_elevator = 1;
+    assert.equal(isTechPrereqMet(state, 'surface_auto_fabrication'), true);
+    assert.equal(canResearchTech(state, 'surface_auto_fabrication'), true);
+
+    // Convergence gate on zero_g_swarm_assembly: one parent alone is frontier-locked
+    state.tech.surface_auto_fabrication = 1;
+    assert.equal(isTechAnyParentMet(state, 'zero_g_swarm_assembly'), true);
+    assert.equal(isTechParentsMet(state, 'zero_g_swarm_assembly'), false);
+    assert.equal(getTechNodeState(state, 'zero_g_swarm_assembly').isFrontierLocked, true);
+    assert.equal(canResearchTech(state, 'zero_g_swarm_assembly'), false);
+
+    state.tech.orbital_drop_pods = 1;
+    assert.equal(isTechPrereqMet(state, 'zero_g_swarm_assembly'), true);
+    assert.equal(canResearchTech(state, 'zero_g_swarm_assembly'), true);
+
+    // Convergence gate on slipway_flash_welding: requires both zero_g_swarm_assembly and orbital_shipyard
+    state.tech.zero_g_swarm_assembly = 1;
+    assert.equal(isTechParentsMet(state, 'slipway_flash_welding'), false);
+    assert.equal(getTechNodeState(state, 'slipway_flash_welding').isFrontierLocked, true);
+    assert.equal(canResearchTech(state, 'slipway_flash_welding'), false);
+
+    state.tech.orbital_shipyard = 1;
+    assert.equal(isTechPrereqMet(state, 'slipway_flash_welding'), true);
+    assert.equal(canResearchTech(state, 'slipway_flash_welding'), true);
+  });
+
+  it('prices terrestrial and station rushes proportionally, isolates pools, gates by tech, and halves remaining time repeatedly', () => {
+    // Terrestrial starterCost build (Space Elevator Lv 0 -> Lv 1)
+    const tState = createCheckpointGame(1, 'AE-RF-TERR', 1000);
+    const home = getActivePlanet(tState);
+    const elevCost = BUILDING_DEFS.space_elevator.getCost(0);
+    assert.equal(startBuildingUpgrade(tState, 'space_elevator', 1000), true);
+    // Refill surface vaults so affordability isn't blocking, keep station empty
+    home.resources = { ...elevCost };
+    tState.solarStation.resources = { ferrite: 0, silicates: 0, volatiles: 0 };
+
+    // Blocked while tech locked (unless unlockAll)
+    const lockedQuote = getBuildingRushQuote(tState, 'space_elevator', false, home.id);
+    assert.equal(lockedQuote.unlocked, false);
+    assert.equal(lockedQuote.canRush, false);
+    assert.equal(lockedQuote.reason, 'tech_locked');
+    assert.equal(rushBuildingUpgrade(tState, 'space_elevator', 1000, false, home.id), false);
+    assert.deepEqual(home.resources, elevCost);
+
+    const previewQuote = getBuildingRushQuote(tState, 'space_elevator', true, home.id);
+    assert.equal(previewQuote.unlocked, true);
+    assert.equal(previewQuote.canRush, true);
+    assert.deepEqual(previewQuote.displayCost, elevCost);
+
+    // Unlock tech and rush starterCost build at 0% progress
+    tState.tech.surface_auto_fabrication = 1;
+    const origDur = home.activeBuilds.space_elevator.duration;
+    assert.equal(rushBuildingUpgrade(tState, 'space_elevator', 1000, false, home.id), true);
+    assert.deepEqual(home.resources, { ferrite: 0, silicates: 0, volatiles: 0 });
+    assert.ok(Math.abs((origDur - home.activeBuilds.space_elevator.progress) - origDur / 2) < 1e-6);
+
+    // Polynomial Lv 1 -> Lv 2 terrestrial build + repeated halving + partial tick rounding
+    const pState = createCheckpointGame(2, 'AE-RF-POLY', 1000);
+    const pHome = getActivePlanet(pState);
+    pState.tech.surface_auto_fabrication = 1;
+    pHome.buildings.volatile_harvester = 1;
+    const volBaseCost = BUILDING_DEFS.volatile_harvester.getCost(1);
+    const volDur = BUILDING_DEFS.volatile_harvester.getDuration(1);
+    pHome.resources = { ferrite: 5000, silicates: 5000, volatiles: 5000 };
+    pState.solarStation.resources = { ferrite: 1000, silicates: 1000, volatiles: 1000 };
+    assert.equal(startBuildingUpgrade(pState, 'volatile_harvester', 1000), true);
+    const afterStart = { ...pHome.resources };
+
+    // First rush at 0% progress matches polynomial base cost
+    const q1 = getBuildingRushQuote(pState, 'volatile_harvester', false, pHome.id);
+    assert.deepEqual(q1.displayCost, volBaseCost);
+    assert.equal(rushBuildingUpgrade(pState, 'volatile_harvester', 1000, false, pHome.id), true);
+    for (const k of RESOURCE_KEYS) {
+      assert.equal(pHome.resources[k], afterStart[k] - volBaseCost[k]);
+    }
+    assert.deepEqual(pState.solarStation.resources, { ferrite: 1000, silicates: 1000, volatiles: 1000 });
+
+    // Second rush at exact 50% progress scales proportionally with nearest-integer rounding
+    const expectedQ2 = Object.fromEntries(
+      Object.entries(volBaseCost).map(([k, v]) => [k, roundWhole(v * 0.5)])
+    );
+    const q2 = getBuildingRushQuote(pState, 'volatile_harvester', false, pHome.id);
+    assert.deepEqual(q2.displayCost, expectedQ2);
+    const beforeQ2 = { ...pHome.resources };
+    assert.equal(rushBuildingUpgrade(pState, 'volatile_harvester', 1000, false, pHome.id), true);
+    for (const k of RESOURCE_KEYS) {
+      assert.equal(pHome.resources[k], beforeQ2[k] - expectedQ2[k]);
+    }
+    assert.ok(Math.abs((volDur - pHome.activeBuilds.volatile_harvester.progress) - volDur / 4) < 1e-6);
+
+    // Station build rush uses Orbital Storage and zero_g_swarm_assembly
+    const sState = createCheckpointGame(4, 'AE-RF-STAT', 1000);
+    const sHome = sState.planets[0];
+    sState.solarStation.resources = { ferrite: 20000, silicates: 20000, volatiles: 5000 };
+    const syCost = STATION_BUILDING_DEFS.shipyard.getCost(1);
+    assert.equal(startStationBuildingUpgrade(sState, 'shipyard', 1000), true);
+    const orbAfterStart = { ...sState.solarStation.resources };
+    const homeBefore = { ...sHome.resources };
+    assert.equal(getStationBuildingRushQuote(sState, 'shipyard').reason, 'tech_locked');
+    assert.equal(rushStationBuildingUpgrade(sState, 'shipyard', 1000), false);
+
+    sState.tech.zero_g_swarm_assembly = 1;
+    const sDur = sState.solarStation.activeBuilds.shipyard.duration;
+    // Advance 25% so remaining ratio is 0.75
+    sState.solarStation.activeBuilds.shipyard.progress = sDur * 0.25;
+    const sq = getStationBuildingRushQuote(sState, 'shipyard');
+    const expectedStationCost = Object.fromEntries(
+      Object.entries(syCost).map(([k, v]) => [k, roundWhole(v * 0.75)])
+    );
+    assert.deepEqual(sq.displayCost, expectedStationCost);
+    assert.equal(rushStationBuildingUpgrade(sState, 'shipyard', 1000), true);
+    for (const k of Object.keys(expectedStationCost)) {
+      assert.equal(sState.solarStation.resources[k], orbAfterStart[k] - expectedStationCost[k]);
+    }
+    assert.deepEqual(sHome.resources, homeBefore);
+    assert.ok(Math.abs((sDur - sState.solarStation.activeBuilds.shipyard.progress) - sDur * 0.375) < 1e-6);
+  });
+
+  it('blocks <= 5s tail-end and all-zero rounded rushes while omitting zero-rounded minor resources', () => {
+    const state = createCheckpointGame(2, 'AE-RF-EDGE', 1000);
+    const home = getActivePlanet(state);
+    state.tech.surface_auto_fabrication = 1;
+    home.buildings.volatile_harvester = 1;
+    home.resources = { ferrite: 5000, silicates: 5000, volatiles: 5000 };
+    assert.equal(startBuildingUpgrade(state, 'volatile_harvester', 1000), true);
+
+    const job = home.activeBuilds.volatile_harvester;
+    const beforeCutoff = { ...home.resources };
+
+    // Exact <= 5s threshold rejects with zero mutation even when cost > 0
+    job.progress = job.duration - RUSH_MIN_REMAINING_SECONDS;
+    const qExact = getBuildingRushQuote(state, 'volatile_harvester', false, home.id);
+    assert.equal(qExact.belowThreshold, true);
+    assert.ok(qExact.totalCost > 0);
+    assert.equal(qExact.canRush, false);
+    assert.equal(qExact.reason, 'below_threshold');
+    assert.equal(rushBuildingUpgrade(state, 'volatile_harvester', 1000, false, home.id), false);
+    assert.deepEqual(home.resources, beforeCutoff);
+
+    // Artificially stretched duration where remainingSeconds > 5s but all costs round to 0
+    job.duration = 1_000_000;
+    job.progress = job.duration - 10;
+    const qZero = getBuildingRushQuote(state, 'volatile_harvester', false, home.id);
+    assert.equal(qZero.belowThreshold, false);
+    assert.equal(qZero.totalCost, 0);
+    assert.equal(qZero.canRush, false);
+    assert.equal(qZero.reason, 'zero_cost');
+    assert.equal(rushBuildingUpgrade(state, 'volatile_harvester', 1000, false, home.id), false);
+    assert.deepEqual(home.resources, beforeCutoff);
+
+    // Minor resource rounds to 0 while ferrite stays >= 1: allowed and omitted from displayCost
+    // volatile_harvester Lv 1->2 cost: 714 Fer, 459 Sil, 204 Vol; at ratio 0.002 -> Fer=1, Sil=1, Vol=0
+    job.duration = 10_000;
+    job.progress = job.duration - 20;
+    const qPartial = getBuildingRushQuote(state, 'volatile_harvester', false, home.id);
+    assert.equal(qPartial.cost.volatiles, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(qPartial.displayCost, 'volatiles'), false);
+    assert.ok(qPartial.displayCost.ferrite >= 1);
+    assert.equal(qPartial.canRush, true);
+    assert.equal(rushBuildingUpgrade(state, 'volatile_harvester', 1000, false, home.id), true);
+    assert.equal(home.resources.volatiles, beforeCutoff.volatiles);
+    assert.equal(home.resources.ferrite, beforeCutoff.ferrite - qPartial.displayCost.ferrite);
+    assert.equal(home.resources.silicates, beforeCutoff.silicates - qPartial.displayCost.silicates);
+  });
+
+  it('rushes active Shipyard vessels by remaining HP, stays brownout-invariant, and preserves 5s-tick rollover', () => {
+    const state = createCheckpointGame(4, 'AE-RF-SHIP', 1000);
+    state.tech.slipway_flash_welding = 1;
+    state.solarStation.resources = { ferrite: 0, silicates: 0, volatiles: 0 };
+
+    // Idle slipway and unpaid waiting_resources queue cannot be rushed
+    assert.equal(getShipRushQuote(state).reason, 'inactive');
+    assert.equal(rushShipBuild(state, 1000), false);
+    assert.equal(queueShipBuild(state, 'colony_ship', 1000).status, 'waiting_resources');
+    assert.equal(getShipRushQuote(state).reason, 'inactive');
+    assert.equal(rushShipBuild(state, 1000), false);
+
+    // Fund and start ship #1 (ship #2 remains queued)
+    state.solarStation.resources = { ferrite: 8000, silicates: 8000, volatiles: 8000 };
+    assert.equal(tick(state, 5, 6000).completedShips.length, 0);
+    assert.ok(state.solarStation.activeShipBuild);
+    assert.equal(queueShipBuild(state, 'colony_ship', 6000).status, 'queued');
+
+    // Brownout invariance: rush cost depends strictly on remHP / totalHP
+    const active = state.solarStation.activeShipBuild;
+    active.hullPoints = 300; // remHP = 900 / 1200 -> 0.75
+    const quoteFullPower = getShipRushQuote(state);
+    const savedDropEnabled = state.solarStation.dropPodsEnabled;
+    state.solarStation.buildings.orbital_drop_pods = 3; // force station brownout
+    state.solarStation.dropPodsEnabled = true;
+    assert.equal(getStationPowerState(state).isBrownout, true);
+    const quoteBrownout = getShipRushQuote(state);
+    assert.deepEqual(quoteBrownout.displayCost, quoteFullPower.displayCost);
+    assert.equal(quoteBrownout.hpGain, Math.ceil(900 / 2));
+
+    // Stalled (0 HP/5s) blocks only at remHP <= 1
+    state.solarStation.buildings.solar_satellites = 0; // 10 MW / 65 MW -> still >0? test exact 0 HP/tick edge
+    state.solarStation.buildings.orbital_drop_pods = 100;
+    assert.equal(getShipyardHullPointsPerTick(state), 0);
+    active.hullPoints = active.totalHullPoints - 1;
+    assert.equal(getShipRushQuote(state).reason, 'below_threshold');
+    assert.equal(rushShipBuild(state, 6000), false);
+
+    // Restore normal power (Shipyard Lv 1 = 10 HP/5s)
+    state.solarStation.buildings.solar_satellites = 1;
+    state.solarStation.buildings.orbital_drop_pods = 1;
+    state.solarStation.dropPodsEnabled = savedDropEnabled;
+    const hpPerTick = getShipyardHullPointsPerTick(state);
+    assert.ok(hpPerTick >= 2);
+
+    // At remHP === hpPerTick (ETA === 5s), rush is disabled
+    active.hullPoints = active.totalHullPoints - hpPerTick;
+    const qAtTick = getShipRushQuote(state);
+    assert.equal(qAtTick.belowThreshold, true);
+    assert.equal(qAtTick.canRush, false);
+    assert.equal(rushShipBuild(state, 6000), false);
+
+    // At remHP === hpPerTick + 1 (ETA === 10s), rush succeeds and leaves hullPoints strictly < totalHullPoints
+    active.hullPoints = active.totalHullPoints - (hpPerTick + 1);
+    const expectedGain = Math.ceil((hpPerTick + 1) / 2);
+    const orbBefore = { ...state.solarStation.resources };
+    const qJustAbove = getShipRushQuote(state);
+    assert.equal(qJustAbove.canRush, true);
+    assert.equal(qJustAbove.hpGain, expectedGain);
+    assert.equal(rushShipBuild(state, 6000), true);
+    assert.ok(active.hullPoints < active.totalHullPoints);
+    for (const k of Object.keys(qJustAbove.displayCost)) {
+      assert.equal(state.solarStation.resources[k], orbBefore[k] - qJustAbove.displayCost[k]);
+    }
+
+    // Next 5s tick completes ship #1 and rolls leftover HP cleanly into queued ship #2
+    const shipsBefore = state.solarStation.ships.colony_ship;
+    const expectedRollover = hpPerTick - (active.totalHullPoints - active.hullPoints);
+    const res = tick(state, 5, 11000);
+    assert.equal(res.completedShips.length, 1);
+    assert.equal(state.solarStation.ships.colony_ship, shipsBefore + 1);
+    assert.ok(state.solarStation.activeShipBuild);
+    assert.equal(state.solarStation.activeShipBuild.hullPoints, expectedRollover);
+  });
+
+  it('backfills missing Rapid Fabrication techs in v2 saves and resets them on checkpoint re-application', () => {
+    const legacy = JSON.parse(serializeState(createCheckpointGame(4, 'AE-RF-MIG', 1000)));
+    delete legacy.tech.surface_auto_fabrication;
+    delete legacy.tech.zero_g_swarm_assembly;
+    delete legacy.tech.slipway_flash_welding;
+
+    const loaded = validateLoadedState(legacy, 2000);
+    assert.ok(loaded);
+    assert.equal(loaded.tech.surface_auto_fabrication, 0);
+    assert.equal(loaded.tech.zero_g_swarm_assembly, 0);
+    assert.equal(loaded.tech.slipway_flash_welding, 0);
+
+    // Dirty state re-applying checkpoints 1-4 must clear all 3 Rapid Fabrication techs
+    for (const cpId of [1, 2, 3, 4]) {
+      loaded.tech.surface_auto_fabrication = 1;
+      loaded.tech.zero_g_swarm_assembly = 1;
+      loaded.tech.slipway_flash_welding = 1;
+      assert.equal(applyCheckpoint(loaded, cpId, 3000), true);
+      assert.equal(loaded.tech.surface_auto_fabrication, 0);
+      assert.equal(loaded.tech.zero_g_swarm_assembly, 0);
+      assert.equal(loaded.tech.slipway_flash_welding, 0);
+    }
   });
 });
 

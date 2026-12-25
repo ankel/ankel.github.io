@@ -1,6 +1,6 @@
 # Rapid Fabrication Specification — Expedited Construction & Slipway Rush
 
-> **Status:** Proposed — Design Locked, Awaiting Review Before Implementation. Extends [TECH_TREE_SPEC.md](TECH_TREE_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
+> **Status:** Implemented — All 3 Rapid Fabrication techs, proportional rush quotes/actions, Shipyard HP rush, UI controls, and behavioral unit tests implemented on `feat/rapid-fabrication`. Extends [TECH_TREE_SPEC.md](TECH_TREE_SPEC.md) and [MILESTONE_2_SPEC.md](MILESTONE_2_SPEC.md).
 
 ---
 
@@ -217,7 +217,7 @@ During an active build when the domain tech is unlocked, `.building-action-col` 
 
 - **Button Classes & Touch Target:** `.btn.btn-secondary.build-rush-btn.interactive-scale` (inherits `min-height: 44px` inside `@media (max-width: 720px)` per [`style.css`](../style.css#L2374-L2379)).
 - **States & Accessibility:**
-  - **Eligible & affordable:** enabled `Rush (-50%)`, `aria-label="Rush <Building Name> construction (-50% remaining time)"`.
+  - **Eligible & affordable:** enabled `Rush (-50%)`, `aria-label="Rush (-50%) — <Building Name> construction"`.
   - **Unaffordable:** disabled `Rush (-50%)` with `.cost-list` kept visible and short resources flagged `.is-short` so players can see what is missing and watch the cost tick down into range.
   - **Cutoff reached (`<= 5s` remaining or `totalCost === 0`):** disabled `Rush (-50%)` (hiding `.cost-list` when `totalCost === 0`), `title="Completing imminently (≤ 5s remaining)"` (or `"Rush cost rounded to 0"` when blocked solely by `totalCost === 0`).
 - **Overdrive Touch-Hold Safety:** Because `Rush (-50%)` is a native `<button>`, taps on it are automatically ignored by the `e.target.closest('button')` guard in [`buildRowsOnce`](../app.js#L1064-L1066).
@@ -236,7 +236,7 @@ When `activeShipBuild` is active and `slipway_flash_welding` is unlocked (or `?u
 ```
 
 - Uses Orbital Storage (`state.solarStation.resources`) for `.is-short` chip highlighting.
-- Accessible label: `aria-label="Rush <Ship Name> assembly (-50% remaining hull points)"`.
+- Accessible label: `aria-label="Rush (-50%) — <Ship Name> assembly"`.
 - Hidden whenever the slipway is idle, waiting for resources on a queued head order, or `slipway_flash_welding` is not unlocked.
 - On narrow viewports (`<= 720px`), `.slipway-rush-row` wraps cleanly with `min-height: 44px` on the button and left-aligned cost chips.
 

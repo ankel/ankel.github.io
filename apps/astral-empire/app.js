@@ -912,11 +912,17 @@
     const actionBtn = document.createElement('button');
     actionBtn.type = 'button';
     actionBtn.className = 'btn btn-primary interactive-scale';
+    const rushBtn = document.createElement('button');
+    rushBtn.type = 'button';
+    rushBtn.className = 'btn btn-secondary build-rush-btn interactive-scale';
+    rushBtn.textContent = 'Rush (-50%)';
+    rushBtn.setAttribute('aria-label', `Rush (-50%) — ${name} construction`);
+    rushBtn.hidden = true;
     const progress = createProgressBar(`${name} construction progress`);
-    actionCol.append(costList, actionBtn, progress.wrap);
+    actionCol.append(progress.wrap, costList, actionBtn, rushBtn);
 
     row.append(thumb, info, actionCol);
-    return { row, titleRow, info, levelPill, primaryLabel, primaryValue, powerWrap, powerValue, costList, actionBtn, progress };
+    return { row, titleRow, info, levelPill, primaryLabel, primaryValue, powerWrap, powerValue, costList, actionBtn, rushBtn, progress };
   }
 
   function handleToggleElevator(planetId) {
@@ -954,7 +960,7 @@
         hasPowerDraw: def.powerDrawPerLevel > 0,
         extraClass: isOverdriveCapable ? 'is-overdrive-capable' : ''
       });
-      const { row, titleRow, info, actionBtn } = shell;
+      const { row, titleRow, info, actionBtn, rushBtn } = shell;
 
       let yieldBadge = null;
       if (def.outputResource && activePlanet) {
@@ -1115,6 +1121,19 @@
         });
       });
 
+      rushBtn.addEventListener('click', () => {
+        performAction((now) => {
+          const planet = Engine.getActivePlanet(state);
+          if (!planet || !Engine.rushBuildingUpgrade(state, id, now, isUnlockAll, planet.id)) return false;
+          return planet;
+        }, {
+          after: (planet) => {
+            const prefix = state.planets.length > 1 && planet ? `${planet.name}: ` : '';
+            showToast(`${prefix}Rushed ${def.name} (-50% remaining time)`);
+          }
+        });
+      });
+
       dom.buildingsList.appendChild(row);
       buildingEls[id] = {
         ...shell,
@@ -1141,7 +1160,7 @@
         eagerThumb: false,
         hasPowerDraw: def.powerDrawPerLevel > 0
       });
-      const { row, titleRow, actionBtn } = shell;
+      const { row, titleRow, actionBtn, rushBtn } = shell;
 
       let dropStatusBadge = null;
       let dropToggleBtn = null;
@@ -1162,6 +1181,12 @@
 
       actionBtn.addEventListener('click', () => {
         performAction((now) => Engine.startStationBuildingUpgrade(state, id, now, isUnlockAll));
+      });
+
+      rushBtn.addEventListener('click', () => {
+        performAction((now) => Engine.rushStationBuildingUpgrade(state, id, now, isUnlockAll), {
+          after: () => showToast(`Rushed ${def.name} (-50% remaining time)`)
+        });
       });
 
       dom.stationBuildingsList.appendChild(row);
@@ -1247,13 +1272,53 @@
     }
   }
 
-  function updateBuildActionArea(refs, { activeJob, isMax = false, cost, duration, pool, nextLevel, canUpgrade }) {
+  function getRushButtonTitle(rushQuote, domain) {
+    if (!rushQuote) return '';
+    if (rushQuote.reason === 'below_threshold') {
+      if (domain === 'ship') {
+        return Number.isFinite(rushQuote.etaSeconds)
+          ? 'Completing on next 5s tick (≤ 5s remaining)'
+          : 'Already at minimum remaining Hull Points';
+      }
+      return 'Completing imminently (≤ 5s remaining)';
+    }
+    if (rushQuote.reason === 'zero_cost') {
+      return 'Rush cost rounded to 0';
+    }
+    if (rushQuote.reason === 'insufficient_resources') {
+      return domain === 'building'
+        ? 'Insufficient planetary resources to rush'
+        : 'Insufficient Orbital Storage resources to rush';
+    }
+    if (domain === 'ship') {
+      return 'Pay proportional Orbital Storage cost to cut remaining Hull Points in half';
+    }
+    return domain === 'station'
+      ? 'Pay proportional Orbital Storage cost to halve remaining construction time'
+      : 'Pay proportional cost to halve remaining construction time';
+  }
+
+  function updateBuildActionArea(refs, { activeJob, isMax = false, cost, duration, pool, nextLevel, canUpgrade, rushQuote = null, rushDomain = 'building' }) {
     if (activeJob) {
-      refs.costList.hidden = true;
       refs.actionBtn.hidden = true;
       refs.progress.wrap.hidden = false;
       const remaining = Math.max(0, activeJob.duration - activeJob.progress);
       updateProgressBar(refs.progress, fmtCountdownClock(remaining), activeJob.progress, activeJob.duration);
+      if (refs.rushBtn && rushQuote && rushQuote.unlocked) {
+        refs.rushBtn.hidden = false;
+        refs.rushBtn.disabled = !rushQuote.canRush;
+        refs.rushBtn.title = getRushButtonTitle(rushQuote, rushDomain);
+        if (rushQuote.totalCost > 0) {
+          refs.costList.hidden = false;
+          renderCostChips(refs.costList, rushQuote.displayCost, pool);
+        } else {
+          refs.costList.hidden = true;
+          renderCostChips(refs.costList, null, pool);
+        }
+      } else {
+        refs.costList.hidden = true;
+        if (refs.rushBtn) refs.rushBtn.hidden = true;
+      }
     } else if (isMax) {
       refs.costList.hidden = true;
       refs.progress.wrap.hidden = true;
@@ -1261,6 +1326,7 @@
       refs.actionBtn.hidden = false;
       refs.actionBtn.disabled = true;
       refs.actionBtn.textContent = 'Constructed';
+      if (refs.rushBtn) refs.rushBtn.hidden = true;
     } else {
       refs.progress.wrap.hidden = true;
       refs.progress.fill.style.width = '0%';
@@ -1269,6 +1335,7 @@
       renderCostChips(refs.costList, cost, pool);
       refs.actionBtn.disabled = !canUpgrade;
       refs.actionBtn.textContent = `Upgrade to Lv. ${nextLevel} (${fmtDuration(duration)})`;
+      if (refs.rushBtn) refs.rushBtn.hidden = true;
     }
   }
 
@@ -1418,6 +1485,7 @@
 
       const cost = activeJob || isMax ? null : Engine.getBuildingCost(planet, id);
       const duration = activeJob || isMax ? 0 : Engine.getBuildingDuration(planet, id);
+      const rushQuote = activeJob ? Engine.getBuildingRushQuote(state, id, isUnlockAll, planet.id) : null;
       updateBuildActionArea(refs, {
         activeJob,
         isMax,
@@ -1425,7 +1493,9 @@
         duration,
         pool: planet.resources,
         nextLevel: level + 1,
-        canUpgrade: Boolean(cost && Engine.canAfford(planet, cost))
+        canUpgrade: Boolean(cost && Engine.canAfford(planet, cost)),
+        rushQuote,
+        rushDomain: 'building'
       });
     }
   }
@@ -1513,13 +1583,16 @@
 
       const cost = activeJob ? null : Engine.getStationBuildingCost(state, id);
       const duration = activeJob ? 0 : Engine.getStationBuildingDuration(state, id);
+      const rushQuote = activeJob ? Engine.getStationBuildingRushQuote(state, id, isUnlockAll) : null;
       updateBuildActionArea(refs, {
         activeJob,
         cost,
         duration,
         pool: station.resources,
         nextLevel: level + 1,
-        canUpgrade: Boolean((station.unlocked || isUnlockAll) && cost && Engine.canAfford(station, cost))
+        canUpgrade: Boolean((station.unlocked || isUnlockAll) && cost && Engine.canAfford(station, cost)),
+        rushQuote,
+        rushDomain: 'station'
       });
     }
 
@@ -1580,6 +1653,21 @@
     saveState();
   }
 
+  function handleRushShipBuild() {
+    performAction((now) => {
+      const station = state.solarStation;
+      const active = station && station.activeShipBuild ? station.activeShipBuild : null;
+      const shipId = active ? active.shipId : null;
+      if (!shipId || !Engine.rushShipBuild(state, now, isUnlockAll)) return false;
+      return shipId;
+    }, {
+      after: (shipId) => {
+        const def = Engine.SHIP_DEFS[shipId];
+        showToast(`Rushed ${def ? def.name : 'ship'} assembly (-50% remaining HP)`);
+      }
+    });
+  }
+
   function ensureShipyardShell() {
     if (!dom.solarShipyardContent || (shipyardView.slipwayEls && shipyardView.blueprintListEl)) return;
     dom.solarShipyardContent.innerHTML = '';
@@ -1620,7 +1708,20 @@
     progress.className = 'drop-cycle-progress';
     progress.max = 1200;
     progress.value = 0;
-    progWrap.append(progMeta, progress);
+
+    const rushRow = document.createElement('div');
+    rushRow.className = 'slipway-rush-row';
+    rushRow.hidden = true;
+    const rushCostList = document.createElement('div');
+    rushCostList.className = 'cost-list';
+    const rushBtn = document.createElement('button');
+    rushBtn.type = 'button';
+    rushBtn.className = 'btn btn-secondary build-rush-btn interactive-scale';
+    rushBtn.textContent = 'Rush (-50%)';
+    rushBtn.addEventListener('click', handleRushShipBuild);
+    rushRow.append(rushCostList, rushBtn);
+
+    progWrap.append(progMeta, progress, rushRow);
 
     const waitingBox = document.createElement('div');
     waitingBox.className = 'slipway-waiting';
@@ -1742,6 +1843,9 @@
       progLabel,
       progText,
       progress,
+      rushRow,
+      rushCostList,
+      rushBtn,
       waitingBox,
       waitingText,
       waitingCostList,
@@ -1788,12 +1892,29 @@
       refs.progress.max = targetHp;
       refs.progress.value = curHp;
       refs.progress.className = `drop-cycle-progress${isBrownout ? ' is-brownout' : ''}`;
+      const rushQuote = Engine.getShipRushQuote(state, isUnlockAll);
+      if (refs.rushRow && rushQuote.unlocked) {
+        refs.rushRow.hidden = false;
+        refs.rushBtn.disabled = !rushQuote.canRush;
+        refs.rushBtn.setAttribute('aria-label', `Rush (-50%) — ${def ? def.name : active.shipId} assembly`);
+        refs.rushBtn.title = getRushButtonTitle(rushQuote, 'ship');
+        if (rushQuote.totalCost > 0) {
+          refs.rushCostList.hidden = false;
+          renderCostChips(refs.rushCostList, rushQuote.displayCost, station.resources);
+        } else {
+          refs.rushCostList.hidden = true;
+          renderCostChips(refs.rushCostList, null, station.resources);
+        }
+      } else if (refs.rushRow) {
+        refs.rushRow.hidden = true;
+      }
       refs.idleHint.hidden = false;
       refs.idleHint.textContent = `Rate: ${fmtRate(hpPerTick)} HP/${TICK_SEC}s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant${isBrownout ? ' • Brownout reduces assembly speed proportionally' : ''}`;
     } else if (queue.length > 0) {
       const headId = queue[0];
       const def = Engine.SHIP_DEFS[headId];
       refs.progWrap.hidden = true;
+      if (refs.rushRow) refs.rushRow.hidden = true;
       refs.waitingBox.hidden = false;
       refs.waitingText.textContent = `Next: ${def ? def.name : headId} — waiting for Orbital Storage (retries every ${TICK_SEC}s tick)`;
       renderCostChips(refs.waitingCostList, def ? def.cost : null, station.resources);
@@ -1801,6 +1922,7 @@
       refs.idleHint.textContent = `Rate: ${fmtRate(hpPerTick)} HP/${TICK_SEC}s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant (no refund needed on cancel)`;
     } else {
       refs.progWrap.hidden = true;
+      if (refs.rushRow) refs.rushRow.hidden = true;
       refs.waitingBox.hidden = true;
       refs.idleHint.hidden = false;
       refs.idleHint.textContent = `Slipway idle — select a blueprint below to start or queue assembly. Rate: ${fmtRate(hpPerTick)} HP/${TICK_SEC}s • Power: ${orbitalDerived.shipyardPowerDraw} MW constant.`;

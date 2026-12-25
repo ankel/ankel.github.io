@@ -896,6 +896,20 @@ input:focus-visible,
   white-space: nowrap;
 }
 
+.build-rush-btn {
+  font-size: 0.78rem;
+  padding: 6px 12px;
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.build-rush-btn:hover:not(:disabled) {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: rgba(125, 211, 252, 0.75);
+  color: #ffffff;
+}
+
 /* Tech Tree Panel */
 .tech-tree-header {
   display: flex;
@@ -2254,6 +2268,23 @@ html.is-reordering-drag * {
   border-color: rgba(251, 191, 36, 0.45);
 }
 
+.slipway-rush-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 4px;
+}
+
+.slipway-rush-row .cost-list {
+  justify-content: flex-start;
+}
+
+.slipway-rush-row .build-rush-btn {
+  margin-left: auto;
+}
+
 .slipway-waiting {
   display: flex;
   flex-wrap: wrap;
@@ -2472,6 +2503,10 @@ html.is-reordering-drag * {
   .cost-list {
     justify-content: flex-start;
   }
+  .slipway-rush-row .build-rush-btn {
+    width: 100%;
+    margin-left: 0;
+  }
   .tech-dag-viewport {
     max-block-size: min(62dvh, 520px);
     min-block-size: 280px;
@@ -2558,7 +2593,8 @@ html.is-reordering-drag * {
 }
 
 @media (pointer: coarse) {
-  .tech-recenter-btn {
+  .tech-recenter-btn,
+  .build-rush-btn {
     min-block-size: 36px;
   }
 }
