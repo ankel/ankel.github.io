@@ -30,6 +30,9 @@ const {
   OVERDRIVE_GAIN_RATE,
   OVERDRIVE_BASE_DECAY_RATE,
   OVERDRIVE_DECAY_STEP,
+  RESEARCH_OVERDRIVE_MAX,
+  RESEARCH_OVERDRIVE_GAIN_RATE,
+  RESEARCH_OVERDRIVE_DECAY_RATE,
   PLANET_ORBITS,
   STARTER_PLANET_MULTIPLIER,
   SYSTEM_MIN_PLANETS,
@@ -135,6 +138,15 @@ const {
   isTechMaxed,
   getTechDuration,
   getTechModifiers,
+  getResearchSpeedMult,
+  getResearchOverdrive,
+  getResearchSpeedMultiplier,
+  getTechEffectiveDuration,
+  getTechRemainingEtaSeconds,
+  isResearchOverdriveCharging,
+  setResearchOverdriveActive,
+  clearResearchOverdriveActive,
+  resetResearchOverdrive,
   getMaxConcurrentResearch,
   getActiveResearchCount,
   isTechParentsMet,
@@ -3231,6 +3243,165 @@ describe('AstralEngine — Rapid Fabrication (Construction & Slipway Rush)', () 
       assert.equal(loaded.tech.surface_auto_fabrication, 0);
       assert.equal(loaded.tech.zero_g_swarm_assembly, 0);
       assert.equal(loaded.tech.slipway_flash_welding, 0);
+    }
+  });
+});
+
+describe('AstralEngine — Research Overdrive & researchSpeedMult Pipeline', () => {
+  it('charges only while research is active, caps cleanly, and decays steadily at 1%/s independent of extractor overdrive', () => {
+    const state = createCheckpointGame(2, 'AE-RO-INDEP', 1000);
+    const home = getActivePlanet(state);
+
+    // Idle research does NOT charge researchOverdrive
+    assert.equal(setResearchOverdriveActive(state, true), true);
+    assert.equal(isResearchOverdriveCharging(state), false);
+    tick(state, 30, 31_000);
+    assert.equal(getResearchOverdrive(state), 0);
+
+    // Starting research begins charging at +RESEARCH_OVERDRIVE_GAIN_RATE up to RESEARCH_OVERDRIVE_MAX
+    state.tech.space_elevator = 1;
+    assert.equal(startTechResearch(state, 'surface_auto_fabrication', 31_000), true);
+    assert.equal(isResearchOverdriveCharging(state), true);
+    tick(state, 20, 51_000);
+    assert.ok(Math.abs(getResearchOverdrive(state) - Math.min(RESEARCH_OVERDRIVE_MAX, 20 * RESEARCH_OVERDRIVE_GAIN_RATE)) < 1e-6);
+
+    // Charging beyond time-to-cap clamps cleanly at RESEARCH_OVERDRIVE_MAX
+    tick(state, 60, 111_000);
+    assert.ok(Math.abs(getResearchOverdrive(state) - RESEARCH_OVERDRIVE_MAX) < 1e-6);
+
+    // Zero cross-interaction: active research overdrive does NOT alter extractor overdrive count/decay
+    home.overdrive.ferrite_miner = OVERDRIVE_MAX;
+    home.overdrive.silicate_extractor = OVERDRIVE_MAX;
+    assert.equal(getActiveOverdriveCount(state), 2);
+    const expectedExtractorDecay = getOverdriveDecayRate(2);
+    assert.ok(expectedExtractorDecay > RESEARCH_OVERDRIVE_DECAY_RATE);
+
+    // Leaving tech map triggers steady 1%/s research decay regardless of 2 active extractors
+    clearResearchOverdriveActive(state);
+    tick(state, 10, 121_000);
+    const expectedResearchOd = RESEARCH_OVERDRIVE_MAX - 10 * RESEARCH_OVERDRIVE_DECAY_RATE;
+    assert.ok(Math.abs(getResearchOverdrive(state) - expectedResearchOd) < 1e-6);
+    assert.ok(Math.abs(home.overdrive.ferrite_miner - (OVERDRIVE_MAX - 10 * expectedExtractorDecay)) < 1e-6);
+
+    // Completing research flips charging -> false and decays at steady 1%/s
+    const job = state.activeTechBuilds.surface_auto_fabrication;
+    job.progress = job.duration - 2;
+    state.researchOverdrive = RESEARCH_OVERDRIVE_MAX;
+    setResearchOverdriveActive(state, true);
+    const res = tick(state, 12, 133_000);
+    assert.equal(res.completedTechs.length, 1);
+    assert.equal(isResearchOverdriveCharging(state), false);
+    assert.ok(getResearchOverdrive(state) < RESEARCH_OVERDRIVE_MAX);
+    assert.ok(getResearchOverdrive(state) > RESEARCH_OVERDRIVE_MAX - 12 * RESEARCH_OVERDRIVE_DECAY_RATE);
+  });
+
+  it('maintains analytical step-size invariance across ramp, cap, completion, and decay while accelerating ETA countdown', () => {
+    const start = 1000;
+    const base = createNewGame('AE-RO-INV', start);
+    base.tech.space_elevator = 1;
+    assert.equal(startTechResearch(base, 'surface_auto_fabrication', start), true);
+    const job = base.activeTechBuilds.surface_auto_fabrication;
+    job.progress = job.duration - 95;
+    base.researchOverdrive = 0.25;
+    setResearchOverdriveActive(base, true);
+
+    const etaStart = getTechRemainingEtaSeconds(base, job);
+    const bulk = JSON.parse(JSON.stringify(base));
+    bulk.researchOverdrive = base.researchOverdrive;
+    bulk.researchOverdriveActive = true;
+    const stepped = JSON.parse(JSON.stringify(base));
+    stepped.researchOverdrive = base.researchOverdrive;
+    stepped.researchOverdriveActive = true;
+
+    // 1. Ramp to cap and hold (40s)
+    tick(bulk, 40, start + 40_000);
+    const pattern = [0.37, 1.13, 2.71, 4.9, 6.26];
+    let elapsed = 0;
+    let i = 0;
+    while (elapsed < 40 - 1e-12) {
+      const dt = Math.min(pattern[i++ % pattern.length], 40 - elapsed);
+      elapsed += dt;
+      tick(stepped, dt, start + elapsed * 1000);
+    }
+    assert.ok(Math.abs(bulk.researchOverdrive - stepped.researchOverdrive) < 1e-6);
+    assert.ok(Math.abs(bulk.activeTechBuilds.surface_auto_fabrication.progress - stepped.activeTechBuilds.surface_auto_fabrication.progress) < 1e-6);
+
+    // ETA must drop strictly faster than 1s per 1s real time while overdriving
+    const etaAfterBoost = getTechRemainingEtaSeconds(bulk, bulk.activeTechBuilds.surface_auto_fabrication);
+    assert.ok(etaStart - etaAfterBoost > 40 + 10, `Expected ETA drop > 50s in 40s, got ${etaStart - etaAfterBoost}`);
+
+    // 2. Deactivating overdrive does NOT cause ETA to jump upward, and decays identically under stepping
+    clearResearchOverdriveActive(bulk);
+    clearResearchOverdriveActive(stepped);
+    assert.equal(getTechRemainingEtaSeconds(bulk, bulk.activeTechBuilds.surface_auto_fabrication), etaAfterBoost);
+
+    // Run through mid-ramp completion and decay to zero (80s total)
+    const rBulk = tick(bulk, 80, start + 120_000);
+    let rSteppedDone = 0;
+    let rem = 80;
+    while (rem > 1e-12) {
+      const dt = Math.min(pattern[i++ % pattern.length], rem);
+      rem -= dt;
+      elapsed += dt;
+      rSteppedDone += tick(stepped, dt, start + elapsed * 1000).completedTechs.length;
+    }
+    assert.equal(rBulk.completedTechs.length, 1);
+    assert.equal(rSteppedDone, 1);
+    assert.ok(Math.abs(bulk.researchOverdrive - stepped.researchOverdrive) < 1e-6);
+  });
+
+  it('stacks future researchSpeedMult techs multiplicatively with overdrive and strips ephemeral fields on save/offline', () => {
+    const def = TECH_DEFS.storage_logistics;
+    const origKey = def.modifierKey;
+    const origGetBonus = def.getBonus;
+    try {
+      def.modifierKey = 'researchSpeedMult';
+      def.getBonus = (lv) => lv * 1.0;
+
+      const state = createNewGame('AE-RO-SPEED', 1000);
+      state.tech.storage_logistics = 1; // 2x researchSpeedMult
+      state.tech.space_elevator = 1;
+
+      const baseDur = getTechDuration(state, 'surface_auto_fabrication');
+      assert.equal(getResearchSpeedMult(state), 2);
+      assert.equal(getTechEffectiveDuration(state, 'surface_auto_fabrication'), baseDur / 2);
+
+      assert.equal(startTechResearch(state, 'surface_auto_fabrication', 1000), true);
+      const job = state.activeTechBuilds.surface_auto_fabrication;
+      assert.equal(getTechRemainingEtaSeconds(state, job), baseDur / 2);
+
+      state.researchOverdrive = 0.5;
+      assert.equal(getResearchSpeedMultiplier(state), 3); // 2x * (1 + 0.5)
+
+      // 10s at fixed 3x speed (max overdrive held) advances progress by 30s and drops ETA by 15s
+      setResearchOverdriveActive(state, true);
+      tick(state, 10, 11_000);
+      assert.ok(Math.abs(job.progress - 30) < 1e-6);
+      assert.ok(Math.abs(getTechRemainingEtaSeconds(state, job) - (baseDur / 2 - 15)) < 1e-6);
+
+      // Serialization omits ephemeral research overdrive fields; reload resets them cleanly
+      const rawJson = serializeState(state);
+      assert.equal(rawJson.includes('researchOverdrive'), false);
+      const reloaded = validateLoadedState(JSON.parse(rawJson), 12_000);
+      assert.equal(getResearchOverdrive(reloaded), 0);
+      assert.equal(reloaded.researchOverdriveActive, false);
+
+      // Offline simulation resets research overdrive without awarding offline overdrive bonus
+      const offStart = 10_000;
+      const offState = createNewGame('AE-RO-OFF', offStart);
+      offState.tech.space_elevator = 1;
+      assert.equal(startTechResearch(offState, 'surface_auto_fabrication', offStart), true);
+      offState.researchOverdrive = RESEARCH_OVERDRIVE_MAX;
+      setResearchOverdriveActive(offState, true);
+      simulateOfflineProgress(offState, offStart + 60_000);
+      assert.equal(getResearchOverdrive(offState), 0);
+      assert.equal(offState.researchOverdriveActive, false);
+      assert.ok(Math.abs(offState.activeTechBuilds.surface_auto_fabrication.progress - 60) < 1e-6);
+    } finally {
+      if (origKey === undefined) delete def.modifierKey;
+      else def.modifierKey = origKey;
+      if (origGetBonus === undefined) delete def.getBonus;
+      else def.getBonus = origGetBonus;
     }
   });
 });

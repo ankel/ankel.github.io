@@ -228,6 +228,8 @@
   const surveyView = { lastSig: '' };
   const techView = {
     labPill: null,
+    frame: null,
+    overdrive: null,
     nodeRefs: {},
     resizeObserver: null,
     drawRaf: null,
@@ -271,6 +273,8 @@
     fleetView.lastSig = '';
     surveyView.lastSig = '';
     techView.labPill = null;
+    techView.frame = null;
+    techView.overdrive = null;
     techView.nodeRefs = {};
     techView.scrollState = null;
   }
@@ -290,6 +294,8 @@
   const TOUCH_ENGAGED_CANCEL_PX = 24;
   let hoveredDesktopBuildingId = null;
   let touchHoldState = null;
+  let hoveredDesktopTechMap = false;
+  let techTouchHoldState = null;
   let saveWriteLocked = false;
   const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const marquees = [];
@@ -297,6 +303,11 @@
   function isPlanetTabActive() {
     const planetPanel = document.getElementById('panel-planet');
     return Boolean(planetPanel && !planetPanel.hidden);
+  }
+
+  function isTechTabActive() {
+    const techPanel = document.getElementById('panel-tech');
+    return Boolean(techPanel && !techPanel.hidden);
   }
 
   function getActivePointerBuildingId() {
@@ -335,6 +346,22 @@
     updateUI();
   }
 
+  function syncResearchOverdrive(shouldFlush = false, now = Date.now()) {
+    if (!state || saveWriteLocked) return;
+    const desired = Boolean(
+      isTechTabActive() &&
+      (hoveredDesktopTechMap || Boolean(techTouchHoldState && techTouchHoldState.engaged))
+    );
+    if (desired === Boolean(state.researchOverdriveActive)) {
+      return;
+    }
+    if (shouldFlush) {
+      flushPendingTick(now);
+    }
+    Engine.setResearchOverdriveActive(state, desired);
+    updateUI();
+  }
+
   function cancelTouchHold(shouldFlush = false, now = Date.now()) {
     if (touchHoldState && touchHoldState.timerId !== null) {
       clearTimeout(touchHoldState.timerId);
@@ -343,13 +370,35 @@
     syncOverdriveTarget(shouldFlush, now);
   }
 
-  function clearAllPointerOverdrive(shouldFlush = false, now = Date.now()) {
+  function cancelTechTouchHold(shouldFlush = false, now = Date.now()) {
+    if (techTouchHoldState && techTouchHoldState.timerId !== null) {
+      clearTimeout(techTouchHoldState.timerId);
+    }
+    techTouchHoldState = null;
+    syncResearchOverdrive(shouldFlush, now);
+  }
+
+  function clearPlanetPointerOverdrive(shouldFlush = false, now = Date.now()) {
     hoveredDesktopBuildingId = null;
     if (touchHoldState && touchHoldState.timerId !== null) {
       clearTimeout(touchHoldState.timerId);
     }
     touchHoldState = null;
     syncOverdriveTarget(shouldFlush, now);
+  }
+
+  function clearResearchPointerOverdrive(shouldFlush = false, now = Date.now()) {
+    hoveredDesktopTechMap = false;
+    if (techTouchHoldState && techTouchHoldState.timerId !== null) {
+      clearTimeout(techTouchHoldState.timerId);
+    }
+    techTouchHoldState = null;
+    syncResearchOverdrive(shouldFlush, now);
+  }
+
+  function clearAllPointerOverdrive(shouldFlush = false, now = Date.now()) {
+    clearPlanetPointerOverdrive(shouldFlush, now);
+    clearResearchPointerOverdrive(shouldFlush, now);
   }
 
   function createMarqueeController(viewport, primary, clone, ariaLabel) {
@@ -827,11 +876,14 @@
     return { wrap, fill, label };
   }
 
-  function updateProgressBar(refs, labelText, progress, duration) {
+  function updateProgressBar(refs, labelText, progress, duration, remainingOverride) {
     const pct = duration > 0 ? Math.min(100, Math.max(0, (progress / duration) * 100)) : 100;
+    const ariaRemaining = remainingOverride !== undefined
+      ? Math.max(0, remainingOverride)
+      : Math.max(0, duration - progress);
     refs.wrap.setAttribute('aria-valuemax', String(duration));
     refs.wrap.setAttribute('aria-valuenow', String(Math.floor(progress)));
-    refs.wrap.setAttribute('aria-valuetext', `${fmtCountdownClock(Math.max(0, duration - progress))} remaining (${Math.round(pct)}%)`);
+    refs.wrap.setAttribute('aria-valuetext', `${fmtCountdownClock(ariaRemaining)} remaining (${Math.round(pct)}%)`);
     refs.fill.style.width = `${pct.toFixed(2)}%`;
     refs.label.textContent = labelText;
   }
@@ -2972,13 +3024,57 @@
           // ignore
         }
       }
+      if (hoveredDesktopTechMap && (!frame.isConnected || !frame.matches(':hover'))) {
+        hoveredDesktopTechMap = false;
+        syncResearchOverdrive(true);
+      }
     };
 
     const onWindowEnd = (e) => endDrag(e);
     const onWindowBlur = () => endDrag(null);
     const cancelDrag = () => endDrag(null);
 
+    frame.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'touch') return;
+      hoveredDesktopTechMap = true;
+      syncResearchOverdrive(true);
+    });
+    frame.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (!hoveredDesktopTechMap) {
+        hoveredDesktopTechMap = true;
+        syncResearchOverdrive(true);
+      }
+    });
+    frame.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (dragState && dragState.dragging) return;
+      if (hoveredDesktopTechMap) {
+        hoveredDesktopTechMap = false;
+        syncResearchOverdrive(true);
+      }
+    });
+
     viewport.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
+        cancelTechTouchHold(false);
+        const hold = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          engaged: false,
+          timerId: null
+        };
+        hold.timerId = setTimeout(() => {
+          if (techTouchHoldState !== hold) return;
+          hold.timerId = null;
+          hold.engaged = true;
+          syncResearchOverdrive(true);
+        }, TOUCH_HOLD_DELAY_MS);
+        techTouchHoldState = hold;
+        return;
+      }
       if (e.pointerType !== 'mouse' || e.button !== 0) return;
       if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
       endDrag(null);
@@ -2997,6 +3093,15 @@
     });
 
     viewport.addEventListener('pointermove', (e) => {
+      if (techTouchHoldState && techTouchHoldState.pointerId === e.pointerId) {
+        const dist = Math.hypot(e.clientX - techTouchHoldState.startX, e.clientY - techTouchHoldState.startY);
+        if (!techTouchHoldState.engaged && dist > TOUCH_SCROLL_CANCEL_PX) {
+          cancelTechTouchHold(false);
+        } else if (techTouchHoldState.engaged && dist > TOUCH_ENGAGED_CANCEL_PX) {
+          cancelTechTouchHold(true);
+        }
+        return;
+      }
       if (!dragState || e.pointerId !== dragState.pointerId) return;
       if ((e.buttons & 1) === 0) {
         endDrag(null);
@@ -3018,9 +3123,27 @@
       viewport.scrollTop = dragState.startTop - dy;
     });
 
-    viewport.addEventListener('pointerup', endDrag);
-    viewport.addEventListener('pointercancel', endDrag);
+    viewport.addEventListener('pointerup', (e) => {
+      if (techTouchHoldState && techTouchHoldState.pointerId === e.pointerId) {
+        cancelTechTouchHold(techTouchHoldState.engaged);
+        return;
+      }
+      endDrag(e);
+    });
+    viewport.addEventListener('pointercancel', (e) => {
+      if (techTouchHoldState && techTouchHoldState.pointerId === e.pointerId) {
+        cancelTechTouchHold(techTouchHoldState.engaged);
+        return;
+      }
+      endDrag(e);
+    });
     viewport.addEventListener('lostpointercapture', endDrag);
+    viewport.addEventListener('contextmenu', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      if (techTouchHoldState || (window.matchMedia && window.matchMedia('(hover: none)').matches)) {
+        e.preventDefault();
+      }
+    });
   }
 
   function scheduleTechTreeConnectors() {
@@ -3175,8 +3298,10 @@
   function updateTechNodeProgress(progressRefs, activeJob) {
     if (!progressRefs || !activeJob) return;
     progressRefs.wrap.hidden = false;
-    const remaining = Math.max(0, activeJob.duration - activeJob.progress);
-    updateProgressBar(progressRefs, fmtCountdownClock(remaining), activeJob.progress, activeJob.duration);
+    const remaining = Engine.getTechRemainingEtaSeconds(state, activeJob);
+    const od = Engine.getResearchOverdrive(state);
+    progressRefs.wrap.classList.toggle('is-overdrive-boosted', od > 1e-6);
+    updateProgressBar(progressRefs, fmtCountdownClock(remaining), activeJob.progress, activeJob.duration, remaining);
   }
 
   function createTechNodeCard(techId, nodeState, slotFull) {
@@ -3326,9 +3451,10 @@
       btn.type = 'button';
       btn.className = 'btn btn-primary tech-research-btn interactive-scale';
       btn.disabled = !researchable;
+      const effectiveDuration = nodeState.nextEffectiveDuration !== undefined ? nodeState.nextEffectiveDuration : nextDuration;
       const btnLabel = isRepeatable
-        ? `Research Lv ${level + 1} (${fmtDuration(nextDuration)})`
-        : `Research (${fmtDuration(nextDuration)})`;
+        ? `Research Lv ${level + 1} (${fmtDuration(effectiveDuration)})`
+        : `Research (${fmtDuration(effectiveDuration)})`;
       btn.append(document.createTextNode(btnLabel));
       const srName = document.createElement('span');
       srName.className = 'sr-only';
@@ -3386,6 +3512,8 @@
     dom.techPanelContent.innerHTML = '';
     techView.nodeRefs = {};
     techView.labPill = null;
+    techView.frame = null;
+    techView.overdrive = null;
 
     const activeCount = Engine.getActiveResearchCount(state);
     const maxConcurrent = Engine.getMaxConcurrentResearch(state);
@@ -3408,6 +3536,47 @@
     techView.labPill = labPill;
 
     if (visibleSet.size > 0) {
+      const odWrap = document.createElement('div');
+      odWrap.className = 'overdrive-meter tech-overdrive-meter';
+
+      const odHeader = document.createElement('div');
+      odHeader.className = 'overdrive-header';
+
+      const odLabelGroup = document.createElement('div');
+      odLabelGroup.className = 'overdrive-label-group';
+      const odLabel = document.createElement('span');
+      odLabel.className = 'overdrive-label';
+      odLabel.textContent = 'Research Overdrive';
+
+      const odHints = document.createElement('span');
+      odHints.className = 'overdrive-hints';
+      const hintDesktop = document.createElement('span');
+      hintDesktop.className = 'overdrive-hint-desktop';
+      const hintTouch = document.createElement('span');
+      hintTouch.className = 'overdrive-hint-touch';
+      odHints.append(hintDesktop, hintTouch);
+      odLabelGroup.append(odLabel, odHints);
+
+      const odValue = document.createElement('span');
+      odValue.className = 'overdrive-value';
+      odValue.textContent = '+0%';
+      odHeader.append(odLabelGroup, odValue);
+
+      const maxPct = Math.round(Engine.RESEARCH_OVERDRIVE_MAX * 100);
+      const odTrack = document.createElement('div');
+      odTrack.className = 'overdrive-track';
+      odTrack.setAttribute('role', 'progressbar');
+      odTrack.setAttribute('aria-label', 'Research overdrive');
+      odTrack.setAttribute('aria-valuemin', '0');
+      odTrack.setAttribute('aria-valuemax', String(maxPct));
+      odTrack.setAttribute('aria-valuenow', '0');
+      odTrack.setAttribute('aria-valuetext', `+0% research speed (max +${maxPct}%)`);
+
+      const odFill = document.createElement('div');
+      odFill.className = 'overdrive-fill';
+      odTrack.appendChild(odFill);
+      odWrap.append(odHeader, odTrack);
+
       const frame = document.createElement('div');
       frame.className = 'tech-dag-frame';
       const viewport = document.createElement('div');
@@ -3451,7 +3620,19 @@
       recenterBtn.addEventListener('click', () => centerTechMap(viewport, { smooth: true }));
 
       header.append(recenterBtn, labPill);
-      dom.techPanelContent.append(header, frame);
+      dom.techPanelContent.append(header, odWrap, frame);
+
+      techView.frame = frame;
+      techView.overdrive = {
+        wrap: odWrap,
+        label: odLabel,
+        hints: odHints,
+        hintDesktop,
+        hintTouch,
+        value: odValue,
+        track: odTrack,
+        fill: odFill
+      };
 
       bindTechMapInteractions(frame, viewport);
 
@@ -3477,7 +3658,17 @@
         }
         updateTechMapScrollAffordances(frame, viewport);
       });
+
+      if (isTechTabActive() && frame.matches && frame.matches(':hover')) {
+        hoveredDesktopTechMap = true;
+      } else if (!techTouchHoldState) {
+        hoveredDesktopTechMap = false;
+      }
+      syncResearchOverdrive(false);
+      updateTechOverdriveMeter();
     } else {
+      hoveredDesktopTechMap = false;
+      syncResearchOverdrive(false);
       header.appendChild(labPill);
       dom.techPanelContent.appendChild(header);
 
@@ -3511,6 +3702,47 @@
     }
   }
 
+  function updateTechOverdriveMeter() {
+    const odRefs = techView.overdrive;
+    if (!odRefs) return;
+    const od = Engine.getResearchOverdrive(state);
+    const charging = Engine.isResearchOverdriveCharging(state);
+    const hasActiveResearch = Engine.getActiveResearchCount(state) > 0;
+    const baseMult = Engine.getResearchSpeedMult(state);
+    const totalMult = Engine.getResearchSpeedMultiplier(state);
+    const maxPct = Math.round(Engine.RESEARCH_OVERDRIVE_MAX * 100);
+    const pctInt = Math.min(maxPct, Math.round(od * 100));
+    const fillPct = Math.min(100, Math.max(0, (od / Engine.RESEARCH_OVERDRIVE_MAX) * 100));
+    const isActive = od > 1e-6;
+    const isMax = od >= Engine.RESEARCH_OVERDRIVE_MAX - 1e-6;
+
+    odRefs.wrap.classList.toggle('is-overdriving', charging);
+    odRefs.wrap.classList.toggle('is-overdrive-active', isActive);
+    odRefs.wrap.classList.toggle('is-overdrive-max', isMax);
+    if (techView.frame) {
+      techView.frame.classList.toggle('is-overdriving', charging);
+    }
+
+    odRefs.fill.style.width = `${fillPct.toFixed(2)}%`;
+    odRefs.track.setAttribute('aria-valuenow', String(pctInt));
+    odRefs.track.setAttribute(
+      'aria-valuetext',
+      baseMult > 1 + 1e-6
+        ? `+${pctInt}% overdrive (${totalMult.toFixed(2)}× total research speed)`
+        : `+${pctInt}% research speed (max +${maxPct}%)`
+    );
+    odRefs.value.textContent = baseMult > 1 + 1e-6
+      ? `+${pctInt}% (${totalMult.toFixed(2)}×)`
+      : `+${pctInt}%`;
+    odRefs.hintDesktop.textContent = hasActiveResearch
+      ? 'Hover map to boost'
+      : 'Start research, then hover map to boost';
+    odRefs.hintTouch.textContent = hasActiveResearch
+      ? 'Hold map to boost'
+      : 'Start research, then hold map to boost';
+    odRefs.hints.hidden = charging || isActive;
+  }
+
   function syncPanelTabIndex() {
     const techPanel = document.getElementById('panel-tech');
     if (!techPanel) return;
@@ -3539,6 +3771,8 @@
       techView.labPill.textContent = `Research Lab • ${activeCount} / ${maxConcurrent} Active`;
       techView.labPill.classList.toggle('is-busy', slotFull);
     }
+
+    updateTechOverdriveMeter();
 
     const activePlanet = Engine.getActivePlanet(state);
     const pool = activePlanet ? activePlanet.resources : {};
@@ -3756,7 +3990,10 @@
   function selectTab(tab) {
     if (!tab || tab.hidden) return;
     if (tab.id !== 'tab-planet') {
-      clearAllPointerOverdrive(true);
+      clearPlanetPointerOverdrive(true);
+    }
+    if (tab.id !== 'tab-tech') {
+      clearResearchPointerOverdrive(true);
     }
     if (tab.id !== 'tab-solar') {
       cancelActiveDropDrag(false);

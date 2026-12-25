@@ -810,7 +810,8 @@ input:focus-visible,
 
 @media (hover: none) {
   .building-row.is-overdrive-capable .building-info,
-  .building-row.is-overdrive-capable .building-action-col {
+  .building-row.is-overdrive-capable .building-action-col,
+  .tech-dag-viewport {
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -874,6 +875,11 @@ input:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: border-color 0.15s ease;
+}
+
+.build-progress.is-overdrive-boosted {
+  border-color: rgba(251, 191, 36, 0.65);
 }
 
 .build-progress-fill {
@@ -896,6 +902,10 @@ input:focus-visible,
   white-space: nowrap;
 }
 
+.build-progress.is-overdrive-boosted .build-progress-label {
+  color: #fde68a;
+}
+
 /* Tech Tree Panel */
 .tech-tree-header {
   display: flex;
@@ -903,6 +913,25 @@ input:focus-visible,
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.tech-overdrive-meter {
+  margin-top: 0;
+}
+
+.tech-overdrive-meter.is-overdriving .overdrive-label,
+.tech-overdrive-meter.is-overdrive-active .overdrive-label {
+  color: #fcd34d;
+}
+
+.tech-overdrive-meter.is-overdriving .overdrive-value,
+.tech-overdrive-meter.is-overdrive-active .overdrive-value {
+  color: #fde68a;
+}
+
+.tech-overdrive-meter.is-overdriving .overdrive-track {
+  border-color: rgba(251, 191, 36, 0.85);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.25);
 }
 
 .tech-recenter-btn {
@@ -951,6 +980,12 @@ input:focus-visible,
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: var(--radius-panel);
   background: rgba(2, 6, 23, 0.36);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tech-dag-frame.is-overdriving {
+  border-color: rgba(251, 191, 36, 0.65);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.2);
 }
 
 .tech-dag-frame.can-scroll-top {
@@ -2534,7 +2569,9 @@ html.is-reordering-drag * {
 
 @media (prefers-reduced-motion: reduce) {
   .interactive-scale,
+  .build-progress,
   .build-progress-fill,
+  .tech-dag-frame,
   .drop-cycle-progress::-webkit-progress-value,
   .drop-cycle-progress::-moz-progress-bar,
   .overdrive-track,
