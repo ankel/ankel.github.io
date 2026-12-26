@@ -10,6 +10,7 @@
   const MAX_OFFLINE_SECONDS = 86400; // 24 hours
   const BASE_POWER_SUPPLY = 3.0; // Colony Lander baseline MW
   const TICK_INTERVAL_SECONDS = 5; // Resource rates are defined per 5-second tick
+  const RUSH_MIN_REMAINING_SECONDS = TICK_INTERVAL_SECONDS; // 5s tail-end rush cutoff
   const BASE_FERRITE_TRICKLE = 1.0; // Emergency trickle per 5s tick only while ferrite_miner === 0
   const BASE_STORAGE_CAP = 3400; // Unified cap across all resources at Storage Depot Lv 0 (17x base)
   const COLONY_STARTER_FERRITE = 340; // Starting Ferrite delivered by a Colony Lander
@@ -53,6 +54,9 @@
   const OVERDRIVE_GAIN_RATE = 0.01;
   const OVERDRIVE_BASE_DECAY_RATE = 0.01;
   const OVERDRIVE_DECAY_STEP = 0.02;
+  const RESEARCH_OVERDRIVE_MAX = OVERDRIVE_MAX;
+  const RESEARCH_OVERDRIVE_GAIN_RATE = OVERDRIVE_GAIN_RATE;
+  const RESEARCH_OVERDRIVE_DECAY_RATE = OVERDRIVE_BASE_DECAY_RATE;
   const DURATION_ROUNDING_SECONDS = 30;
   const BUILDING_OUTPUT_TRIANGULAR_STEP = 0.25;
   const DEFAULT_MAX_CONCURRENT_RESEARCH = 1;
@@ -652,6 +656,51 @@
       baseDuration: 3150,
       scalingCoeffs: Object.freeze([1]),
       cost: {}
+    },
+    surface_auto_fabrication: {
+      id: 'surface_auto_fabrication',
+      name: 'Surface Auto-Fabrication',
+      shortDesc: 'Enables paying planetary resources to halve remaining construction time on active surface building upgrades.',
+      unlocks: ['Terrestrial Rush (-50%)'],
+      parentTechs: Object.freeze([Object.freeze({ id: 'space_elevator', level: 1 })]),
+      requiresBuilding: null,
+      requiresPlanets: null,
+      maxLevel: 1,
+      baseDuration: 2520,
+      scalingCoeffs: Object.freeze([1]),
+      cost: {}
+    },
+    zero_g_swarm_assembly: {
+      id: 'zero_g_swarm_assembly',
+      name: 'Zero-G Swarm Assembly',
+      shortDesc: 'Enables paying Orbital Storage resources to halve remaining construction time on active Solar Station upgrades.',
+      unlocks: ['Station Rush (-50%)'],
+      parentTechs: Object.freeze([
+        Object.freeze({ id: 'surface_auto_fabrication', level: 1 }),
+        Object.freeze({ id: 'orbital_drop_pods', level: 1 })
+      ]),
+      requiresBuilding: null,
+      requiresPlanets: null,
+      maxLevel: 1,
+      baseDuration: 3150,
+      scalingCoeffs: Object.freeze([1]),
+      cost: {}
+    },
+    slipway_flash_welding: {
+      id: 'slipway_flash_welding',
+      name: 'Slipway Flash-Welding',
+      shortDesc: 'Enables paying Orbital Storage resources to cut remaining Hull Points in half on the active Shipyard vessel.',
+      unlocks: ['Ship Rush (-50%)'],
+      parentTechs: Object.freeze([
+        Object.freeze({ id: 'zero_g_swarm_assembly', level: 1 }),
+        Object.freeze({ id: 'orbital_shipyard', level: 1 })
+      ]),
+      requiresBuilding: null,
+      requiresPlanets: null,
+      maxLevel: 1,
+      baseDuration: 3780,
+      scalingCoeffs: Object.freeze([1]),
+      cost: {}
     }
   };
   attachCostDurationMethods(TECH_DEFS, false);
@@ -717,6 +766,7 @@
       elevatorLiftMult: 1,
       dropPodBudgetMult: 1,
       shipyardHullMult: 1,
+      researchSpeedMult: 1,
       extraResearchSlots: 0
     };
     const techMap = resolveTechMap(stateOrTech);
@@ -735,6 +785,44 @@
       }
     }
     return mods;
+  }
+
+  function getResearchSpeedMult(stateOrTech) {
+    const raw = Number(getTechModifiers(stateOrTech).researchSpeedMult);
+    if (!Number.isFinite(raw) || raw <= 0) return 1;
+    return Math.max(0.01, raw);
+  }
+
+  function getResearchOverdrive(state) {
+    const raw = finiteNonNeg(state && state.researchOverdrive, 0);
+    if (raw <= 1e-9) return 0;
+    return Math.min(RESEARCH_OVERDRIVE_MAX, raw);
+  }
+
+  function getResearchSpeedMultiplier(state, opts = {}) {
+    const od = opts.overdrive !== undefined
+      ? Math.min(RESEARCH_OVERDRIVE_MAX, Math.max(0, finiteNonNeg(opts.overdrive, 0)))
+      : getResearchOverdrive(state);
+    return getResearchSpeedMult(state) * (1 + od);
+  }
+
+  function getTechEffectiveDuration(stateOrTech, techId) {
+    const base = getTechDuration(stateOrTech, techId);
+    if (base <= 0) return 0;
+    return base / getResearchSpeedMult(stateOrTech);
+  }
+
+  /**
+   * Returns ETA in seconds at the persistent researchSpeedMult rate (excluding
+   * transient overdrive so ETA drops faster than 1s/s while overdriving and never
+   * rebounds upward when overdrive stops).
+   */
+  function getTechRemainingEtaSeconds(state, job) {
+    if (!job || typeof job !== 'object') return 0;
+    const duration = Number(job.duration);
+    if (!Number.isFinite(duration) || duration <= 0) return 0;
+    const remainingWork = Math.max(0, duration - finiteNonNeg(job.progress, 0));
+    return remainingWork / getResearchSpeedMult(state);
   }
 
   function getMaxConcurrentResearch(state) {
@@ -1114,6 +1202,8 @@
       activeTechBuilds: {},
       maxConcurrentResearch: DEFAULT_MAX_CONCURRENT_RESEARCH,
       overdriveTarget: null,
+      researchOverdrive: 0,
+      researchOverdriveActive: false,
       solarStation: createSolarStationState(),
       techTabUnlocked: false,
       milestoneWon: false,
@@ -1525,11 +1615,12 @@
       homeworld.dropReceiveFilter = { ferrite: true, silicates: true, volatiles: true };
       homeworld.activeBuilds = {};
 
+      for (const techId of TECH_ORDER) {
+        state.tech[techId] = 0;
+      }
       for (const techId of TIER_1_TECH_IDS) {
         state.tech[techId] = 1;
       }
-      state.tech.orbital_drop_pods = 0;
-      state.tech.orbital_shipyard = 0;
       state.techTabUnlocked = true;
 
       const targetDemand =
@@ -1871,14 +1962,65 @@
     state.overdriveTarget = null;
   }
 
+  function isResearchOverdriveCharging(state) {
+    return Boolean(state && state.researchOverdriveActive && getActiveResearchCount(state) > 0);
+  }
+
+  function setResearchOverdriveActive(state, active) {
+    if (!state || typeof state !== 'object') return false;
+    state.researchOverdriveActive = Boolean(active);
+    return state.researchOverdriveActive;
+  }
+
+  function clearResearchOverdriveActive(state) {
+    if (!state || typeof state !== 'object') return;
+    state.researchOverdriveActive = false;
+  }
+
+  function resetResearchOverdrive(state) {
+    if (!state || typeof state !== 'object') return;
+    state.researchOverdrive = 0;
+    state.researchOverdriveActive = false;
+  }
+
   function resetAllOverdrive(state) {
     if (!state || typeof state !== 'object') return;
     state.overdriveTarget = null;
+    resetResearchOverdrive(state);
     if (!Array.isArray(state.planets)) return;
     for (const planet of state.planets) {
       if (!planet || typeof planet !== 'object') continue;
       planet.overdrive = createOverdriveMap();
     }
+  }
+
+  function getResearchOverdriveStep(state) {
+    let o0 = getResearchOverdrive(state);
+    if (o0 <= 1e-9) o0 = 0;
+    else if (o0 >= RESEARCH_OVERDRIVE_MAX - 1e-9) o0 = RESEARCH_OVERDRIVE_MAX;
+    const charging = isResearchOverdriveCharging(state);
+    let k = 0;
+    let tKink = Infinity;
+    if (charging) {
+      if (o0 < RESEARCH_OVERDRIVE_MAX) {
+        k = RESEARCH_OVERDRIVE_GAIN_RATE;
+        tKink = (RESEARCH_OVERDRIVE_MAX - o0) / k;
+      }
+    } else if (o0 > 0) {
+      k = -RESEARCH_OVERDRIVE_DECAY_RATE;
+      tKink = o0 / RESEARCH_OVERDRIVE_DECAY_RATE;
+    }
+    return { o0, k, tKink };
+  }
+
+  function getTechTimeToCompletion(remWork, researchSpeedMult, roStep) {
+    if (remWork <= 0) return 0;
+    const lEff = remWork / Math.max(0.01, researchSpeedMult);
+    const v0 = 1 + roStep.o0;
+    if (Math.abs(roStep.k) < 1e-12) return lEff / v0;
+    const disc = v0 * v0 + 2 * roStep.k * lEff;
+    if (disc < 0) return Infinity;
+    return (2 * lEff) / (v0 + Math.sqrt(disc));
   }
 
   function stepOverdrive(state, dt) {
@@ -1949,7 +2091,14 @@
   }
 
   function serializeState(state) {
-    return JSON.stringify(state, (key, value) => (key === 'overdrive' || key === 'overdriveTarget' ? undefined : value));
+    return JSON.stringify(state, (key, value) => (
+      key === 'overdrive' ||
+      key === 'overdriveTarget' ||
+      key === 'researchOverdrive' ||
+      key === 'researchOverdriveActive'
+        ? undefined
+        : value
+    ));
   }
 
   function getDerivedRates(planetOrState, planetId) {
@@ -2479,6 +2628,229 @@
     return startSiteBuildingUpgrade(state, ensureSolarStation(state), STATION_BUILDING_DEFS, buildingId, nowMs, unlockAll, true);
   }
 
+  function computeProportionalRushCost(baseCost, ratio) {
+    const r = Math.min(1, Math.max(0, Number(ratio) || 0));
+    const cost = {};
+    const displayCost = {};
+    let totalCost = 0;
+    if (baseCost && typeof baseCost === 'object') {
+      for (const [key, rawAmount] of Object.entries(baseCost)) {
+        const amount = roundWhole(finiteNonNeg(rawAmount, 0) * r);
+        cost[key] = amount;
+        if (amount > 0) {
+          displayCost[key] = amount;
+          totalCost += amount;
+        }
+      }
+    }
+    return { cost, displayCost, totalCost };
+  }
+
+  function getSiteBuildingRushQuote(state, site, defs, buildingId, techId, unlockAll = false, requireSiteUnlocked = false) {
+    const unlocked = Boolean(unlockAll || isTechUnlocked(state, techId));
+    const empty = {
+      unlocked,
+      active: false,
+      remainingSeconds: 0,
+      duration: 0,
+      ratio: 0,
+      cost: {},
+      displayCost: {},
+      totalCost: 0,
+      belowThreshold: false,
+      affordable: false,
+      canRush: false
+    };
+    const def = defs[buildingId];
+    if (!state || !site || !def) {
+      return { ...empty, reason: 'inactive' };
+    }
+    if (requireSiteUnlocked && !site.unlocked && !unlockAll) {
+      return { ...empty, reason: 'station_locked' };
+    }
+    const active = ensureSiteActiveBuilds(site);
+    const job = active[buildingId];
+    const duration = job ? Number(job.duration) : 0;
+    if (!job || !Number.isFinite(duration) || duration <= 0) {
+      return { ...empty, reason: 'inactive' };
+    }
+
+    const progress = Math.min(duration, finiteNonNeg(job.progress, 0));
+    const remainingSeconds = Math.max(0, duration - progress);
+    const ratio = Math.min(1, Math.max(0, remainingSeconds / duration));
+    const baseLevel = Math.max(0, Math.floor(Number(job.targetLevel) || ((site.buildings[buildingId] || 0) + 1)) - 1);
+    const baseCost = def.getCost(baseLevel);
+    const { cost, displayCost, totalCost } = computeProportionalRushCost(baseCost, ratio);
+    const belowThreshold = remainingSeconds <= RUSH_MIN_REMAINING_SECONDS + 1e-9;
+    const zeroCost = totalCost <= 0;
+    const affordable = !zeroCost && canAfford(site, displayCost);
+
+    let reason = null;
+    if (!unlocked) reason = 'tech_locked';
+    else if (belowThreshold) reason = 'below_threshold';
+    else if (zeroCost) reason = 'zero_cost';
+    else if (!affordable) reason = 'insufficient_resources';
+
+    return {
+      unlocked,
+      active: true,
+      remainingSeconds,
+      duration,
+      ratio,
+      cost,
+      displayCost,
+      totalCost,
+      belowThreshold,
+      affordable,
+      canRush: reason === null,
+      reason
+    };
+  }
+
+  function rushSiteBuildingUpgrade(state, site, defs, buildingId, techId, nowMs = Date.now(), unlockAll = false, requireSiteUnlocked = false) {
+    const quote = getSiteBuildingRushQuote(state, site, defs, buildingId, techId, unlockAll, requireSiteUnlocked);
+    if (!quote.canRush) return false;
+    spendResources(site.resources, quote.displayCost);
+    const job = site.activeBuilds[buildingId];
+    job.progress = Math.min(job.duration, job.duration - quote.remainingSeconds / 2);
+    state.lastTickAt = nowMs;
+    return true;
+  }
+
+  function getBuildingRushQuote(state, buildingId, unlockAll = false, planetId) {
+    return getSiteBuildingRushQuote(
+      state,
+      resolvePlanet(state, planetId),
+      BUILDING_DEFS,
+      buildingId,
+      'surface_auto_fabrication',
+      unlockAll,
+      false
+    );
+  }
+
+  function rushBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false, planetId) {
+    return rushSiteBuildingUpgrade(
+      state,
+      resolvePlanet(state, planetId),
+      BUILDING_DEFS,
+      buildingId,
+      'surface_auto_fabrication',
+      nowMs,
+      unlockAll,
+      false
+    );
+  }
+
+  function getStationBuildingRushQuote(state, buildingId, unlockAll = false) {
+    return getSiteBuildingRushQuote(
+      state,
+      ensureSolarStation(state),
+      STATION_BUILDING_DEFS,
+      buildingId,
+      'zero_g_swarm_assembly',
+      unlockAll,
+      true
+    );
+  }
+
+  function rushStationBuildingUpgrade(state, buildingId, nowMs = Date.now(), unlockAll = false) {
+    return rushSiteBuildingUpgrade(
+      state,
+      ensureSolarStation(state),
+      STATION_BUILDING_DEFS,
+      buildingId,
+      'zero_g_swarm_assembly',
+      nowMs,
+      unlockAll,
+      true
+    );
+  }
+
+  function getShipRushQuote(state, unlockAll = false) {
+    const unlocked = Boolean(unlockAll || isTechUnlocked(state, 'slipway_flash_welding'));
+    const empty = {
+      unlocked,
+      active: false,
+      shipId: null,
+      remainingHp: 0,
+      totalHp: 0,
+      hpGain: 0,
+      etaSeconds: Infinity,
+      ratio: 0,
+      cost: {},
+      displayCost: {},
+      totalCost: 0,
+      belowThreshold: false,
+      affordable: false,
+      canRush: false
+    };
+    if (!state || typeof state !== 'object') {
+      return { ...empty, reason: 'inactive' };
+    }
+    const station = ensureSolarStation(state);
+    if (!station.unlocked && !unlockAll) {
+      return { ...empty, reason: 'station_locked' };
+    }
+    const active = station.activeShipBuild;
+    const def = active ? SHIP_DEFS[active.shipId] : null;
+    if (!active || !def) {
+      return { ...empty, reason: 'inactive' };
+    }
+
+    const rawTotalHp = finiteNonNeg(active.totalHullPoints, def.hullPoints);
+    const totalHp = rawTotalHp > 0 ? rawTotalHp : def.hullPoints;
+    const curHp = Math.min(totalHp, finiteNonNeg(active.hullPoints, 0));
+    const remainingHp = Math.max(0, totalHp - curHp);
+    const ratio = totalHp > 0 ? Math.min(1, Math.max(0, remainingHp / totalHp)) : 0;
+    const { cost, displayCost, totalCost } = computeProportionalRushCost(def.cost, ratio);
+    const hpPerTick = getShipyardHullPointsPerTick(state);
+    const etaSeconds = getShipBuildEtaSeconds(remainingHp, hpPerTick);
+    const belowThreshold = hpPerTick > 1e-6
+      ? etaSeconds <= RUSH_MIN_REMAINING_SECONDS + 1e-9
+      : remainingHp <= 1 + 1e-9;
+    const zeroCost = totalCost <= 0;
+    const affordable = !zeroCost && canAfford(station, displayCost);
+    const hpGain = remainingHp > 0 ? Math.ceil(remainingHp / 2) : 0;
+
+    let reason = null;
+    if (!unlocked) reason = 'tech_locked';
+    else if (belowThreshold) reason = 'below_threshold';
+    else if (zeroCost) reason = 'zero_cost';
+    else if (!affordable) reason = 'insufficient_resources';
+
+    return {
+      unlocked,
+      active: true,
+      shipId: def.id,
+      remainingHp,
+      totalHp,
+      hpGain,
+      etaSeconds,
+      ratio,
+      cost,
+      displayCost,
+      totalCost,
+      belowThreshold,
+      affordable,
+      canRush: reason === null,
+      reason
+    };
+  }
+
+  function rushShipBuild(state, nowMs = Date.now(), unlockAll = false) {
+    const quote = getShipRushQuote(state, unlockAll);
+    if (!quote.canRush) return false;
+    const station = ensureSolarStation(state);
+    spendResources(station.resources, quote.displayCost);
+    station.activeShipBuild.hullPoints = Math.min(
+      quote.totalHp,
+      finiteNonNeg(station.activeShipBuild.hullPoints, 0) + quote.hpGain
+    );
+    state.lastTickAt = nowMs;
+    return true;
+  }
+
   function getActiveResearchCount(state) {
     return Object.keys(ensureTechBuilds(state)).length;
   }
@@ -2617,7 +2989,8 @@
       researchable,
       isFrontierLocked,
       isVisible,
-      nextDuration: maxed ? 0 : getTechDuration(state, techId)
+      nextDuration: maxed ? 0 : getTechDuration(state, techId),
+      nextEffectiveDuration: maxed ? 0 : getTechEffectiveDuration(state, techId)
     };
   }
 
@@ -2710,19 +3083,48 @@
     }
   }
 
-  function getTimeToNextCompletion(state) {
+  function getTimeToNextCompletion(state, roStep) {
     let minLeft = Infinity;
-    forEachActiveJob(state, (job) => {
-      const left = job.duration - job.progress;
+    for (const planet of state.planets) {
+      const active = ensurePlanetActiveBuilds(planet);
+      for (const bId of Object.keys(active)) {
+        const left = active[bId].duration - active[bId].progress;
+        if (left < minLeft) minLeft = left;
+      }
+    }
+    const activeTech = ensureTechBuilds(state);
+    const techIds = Object.keys(activeTech);
+    if (techIds.length > 0) {
+      const speedMult = getResearchSpeedMult(state);
+      const step = roStep || getResearchOverdriveStep(state);
+      for (const tId of techIds) {
+        const left = getTechTimeToCompletion(activeTech[tId].duration - activeTech[tId].progress, speedMult, step);
+        if (left < minLeft) minLeft = left;
+      }
+    }
+    const station = ensureSolarStation(state);
+    for (const bId of Object.keys(station.activeBuilds)) {
+      const left = station.activeBuilds[bId].duration - station.activeBuilds[bId].progress;
       if (left < minLeft) minLeft = left;
-    });
+    }
     return minLeft;
   }
 
-  function advanceActiveJobs(state, dt) {
-    forEachActiveJob(state, (job) => {
-      job.progress += dt;
-    });
+  function advanceActiveJobs(state, dt, techWorkDt = dt) {
+    for (const planet of state.planets) {
+      const active = ensurePlanetActiveBuilds(planet);
+      for (const bId of Object.keys(active)) {
+        active[bId].progress += dt;
+      }
+    }
+    const activeTech = ensureTechBuilds(state);
+    for (const tId of Object.keys(activeTech)) {
+      activeTech[tId].progress += techWorkDt;
+    }
+    const station = ensureSolarStation(state);
+    for (const bId of Object.keys(station.activeBuilds)) {
+      station.activeBuilds[bId].progress += dt;
+    }
   }
 
   function completeFinishedJobs(state, tickResult, nowMs) {
@@ -2918,13 +3320,21 @@
     while (remaining > 1e-9) {
       completeFinishedJobs(state, tickResult, nowMs);
 
+      const roStep = getResearchOverdriveStep(state);
       const timeToNextTick = TICK_INTERVAL_SECONDS - state.tickAccumulator;
-      const timeToNextCompletion = getTimeToNextCompletion(state);
-      const stepDt = Math.min(remaining, timeToNextTick, timeToNextCompletion);
+      const timeToNextCompletion = getTimeToNextCompletion(state, roStep);
+      const stepDt = Math.min(remaining, timeToNextTick, timeToNextCompletion, roStep.tKink);
       if (stepDt <= 1e-12) break;
 
+      const o1Raw = roStep.o0 + roStep.k * stepDt;
+      const o1 = o1Raw <= 1e-9
+        ? 0
+        : (o1Raw >= RESEARCH_OVERDRIVE_MAX - 1e-9 ? RESEARCH_OVERDRIVE_MAX : o1Raw);
+      const techWorkDt = getResearchSpeedMult(state) * (1 + (roStep.o0 + o1) / 2) * stepDt;
+
       state.stats.playTimeSeconds = (state.stats.playTimeSeconds || 0) + stepDt;
-      advanceActiveJobs(state, stepDt);
+      advanceActiveJobs(state, stepDt, techWorkDt);
+      state.researchOverdrive = o1;
       stepOverdrive(state, stepDt);
 
       if (isDropPodsActiveAndPowered(state)) {
@@ -3258,6 +3668,8 @@
       activeTechBuilds,
       maxConcurrentResearch,
       overdriveTarget: null,
+      researchOverdrive: 0,
+      researchOverdriveActive: false,
       solarStation: station,
       techTabUnlocked: Boolean(raw.techTabUnlocked) || planets.some((p) => p.buildings.ferrite_miner >= 3),
       milestoneWon: Boolean(raw.milestoneWon),
@@ -3289,6 +3701,7 @@
     MAX_OFFLINE_SECONDS,
     BASE_POWER_SUPPLY,
     TICK_INTERVAL_SECONDS,
+    RUSH_MIN_REMAINING_SECONDS,
     BASE_FERRITE_TRICKLE,
     BASE_STORAGE_CAP,
     COLONY_STARTER_FERRITE,
@@ -3316,6 +3729,9 @@
     OVERDRIVE_GAIN_RATE,
     OVERDRIVE_BASE_DECAY_RATE,
     OVERDRIVE_DECAY_STEP,
+    RESEARCH_OVERDRIVE_MAX,
+    RESEARCH_OVERDRIVE_GAIN_RATE,
+    RESEARCH_OVERDRIVE_DECAY_RATE,
     PLANET_ORBITS,
     STARTER_PLANET_MULTIPLIER,
     SYSTEM_MIN_PLANETS,
@@ -3434,6 +3850,15 @@
     isTechMaxed,
     getTechDuration,
     getTechModifiers,
+    getResearchSpeedMult,
+    getResearchOverdrive,
+    getResearchSpeedMultiplier,
+    getTechEffectiveDuration,
+    getTechRemainingEtaSeconds,
+    isResearchOverdriveCharging,
+    setResearchOverdriveActive,
+    clearResearchOverdriveActive,
+    resetResearchOverdrive,
     getMaxConcurrentResearch,
     getActiveResearchCount,
     isTechParentsMet,
@@ -3445,6 +3870,12 @@
     startBuildingUpgrade,
     canUpgradeStationBuilding,
     startStationBuildingUpgrade,
+    getBuildingRushQuote,
+    getStationBuildingRushQuote,
+    getShipRushQuote,
+    rushBuildingUpgrade,
+    rushStationBuildingUpgrade,
+    rushShipBuild,
     isTechPrereqMet,
     getTechPrereqStatus,
     getTechNodeState,
