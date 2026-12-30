@@ -8,14 +8,14 @@ Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing 
 ## Core Pillars
 1. **Deterministic Seeded Worlds**: Every new game rolls a shareable seed (`AE-XXXX-XXXX`) driving planet naming and resource abundance multipliers.
 2. **Real-Time Power Economy**: Power is universal across all planet tiers. Demand above supply smoothly throttles all extractors proportionally (brownout) rather than hard-locking progress.
-3. **Specialization Encourages Logistics**: Later planets roll yields from `50%` to `200%` per resource, naturally creating worlds suited for export hubs, refining centers, or exotic extraction.
+3. **Specialization Encourages Logistics**: Later planets roll resource yields from `40%` to `200%` (and power from `50%` to `200%`), naturally creating worlds suited for export hubs, refining centers, or exotic extraction.
 4. **Zero-Build Web Architecture**: Pure HTML, CSS, and modular JavaScript runnable directly through `apps/serve.sh` with `localStorage` persistence and capped offline catch-up.
 
 ## Milestone Roadmap
 
 ### Milestone 1 — Single Tier-1 Planet (Current)
 - Static HiDPI cross-flare starry backdrop rendered once on load/resize for 0% idle GPU usage, paired with dark glassmorphic UI.
-- Deterministic seeded 6–7 planet solar system starting on a preset `120%` (`1.2`) homeworld across Power, Ferrite, Silicates, and Volatiles (galaxy-ready per-system RNG).
+- Deterministic seeded `4–7` planet solar system (weighted toward `5`) starting on an overridden `120%` (`1.2`) homeworld across Power, Ferrite, Silicates, and Volatiles (galaxy-ready per-system RNG).
 - Universal MW power grid with brownout throttling.
 - Single building level/tier progression (`Lv 0, Lv 1, Lv 2...`) with linear Tech Tree unlocks:
   - Start: **Solar Array**, **Ferrite Miner**, `340 Ferrite` starting stockpile, and `+1.0 Ferrite / 5s` emergency lander trickle while `ferrite_miner === 0`.
@@ -30,7 +30,7 @@ Players begin with a single Colony Lander on a **Tier-1 rocky world**, managing 
 - Space Elevator opens high orbit and neighboring planets within the starter solar system.
 - Introduce **Tier-2 Industrial / Tectonic** worlds (**Tungsten**, **Rare Earths**, **Hydrocarbons**).
 - Introduce the **Efficiency Upgrade** tech tree (extractor throughput, solar efficiency, storage compression).
-- Allow full `[50%, 200%]` planet yield variance on newly surveyed worlds.
+- Allow full `[40%, 200%]` resource yield variance (`[50%, 200%]` power) on newly surveyed worlds.
 
 ### Milestone 3 — Inter-Planetary Freight & Automated Logistics
 - Orbital docks, cargo freighters, and scheduled/continuous shuttle routes.

@@ -37,9 +37,12 @@ const {
   STARTER_PLANET_MULTIPLIER,
   SYSTEM_MIN_PLANETS,
   SYSTEM_MAX_PLANETS,
+  SYSTEM_SWEET_SPOT_PLANETS,
+  SYSTEM_TARGET_RESOURCE_TOTAL,
   PLANET_BUDGET_MIN,
   PLANET_BUDGET_MAX,
   PLANET_MIN_RESOURCE_RATE,
+  PLANET_MAX_RESOURCE_RATE,
   SYSTEM_MIN_RESOURCE_TOTAL,
   RESOURCE_KEYS,
   BUILDING_ORDER,
@@ -76,6 +79,7 @@ const {
   createSystemRng,
   generateRandomSeed,
   rollMultiplier,
+  rollSystemPlanetCount,
   rollPlanetMultipliers,
   enforceSystemResourceMinimums,
   generatePlanet,
@@ -233,7 +237,7 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
     }
   });
 
-  it('presets starter homeworld yields to 1.2 and rolls non-starter planets inside the [3.0, 4.0] budget', () => {
+  it('presets starter homeworld yields to 1.2 and rolls non-starter planets inside the [2.85, 3.45] budget', () => {
     const keys = ['power', ...RESOURCE_KEYS];
     for (let i = 0; i < 25; i++) {
       const starter = generatePlanet(`AE-STARTER-PRESET-${i}`, { isStarter: true });
@@ -246,7 +250,7 @@ describe('AstralEngine — Seeded Generation & Multipliers', () => {
       let sum = 0;
       for (const res of RESOURCE_KEYS) {
         const val = colony.multipliers[res];
-        assert.ok(val >= PLANET_MIN_RESOURCE_RATE);
+        assert.ok(val >= PLANET_MIN_RESOURCE_RATE && val <= PLANET_MAX_RESOURCE_RATE);
         sum += val;
       }
       assert.ok(sum >= PLANET_BUDGET_MIN - 0.02 && sum <= PLANET_BUDGET_MAX + 0.02);
@@ -1127,25 +1131,110 @@ describe('AstralEngine — Solar System & Galaxy Rolling', () => {
     assert.notEqual(createSystemRng('AE-GAL-2026', 0)(), createSystemRng('AE-GAL-2026', 1)());
   });
 
-  it('generates 6-7 named planets per system with >= 4.0 totals and balanced power', () => {
-    const counts = new Set();
-    for (let i = 0; i < 150; i++) {
+  it('weights planet counts toward 5 across 4-7 planets with 7 as a rarer challenging roll', () => {
+    const counts = { 4: 0, 5: 0, 6: 0, 7: 0 };
+    const rollRng = createRng('AE-COUNT-WEIGHTS');
+    const directCounts = { 4: 0, 5: 0, 6: 0, 7: 0 };
+    for (let i = 0; i < 1000; i++) {
       const sys = generateSolarSystem(`AE-SYS-${i}`, 0, { isStarter: true });
-      counts.add(sys.planets.length);
-      assert.ok(sys.planets.length >= SYSTEM_MIN_PLANETS && sys.planets.length <= SYSTEM_MAX_PLANETS);
-      for (const res of RESOURCE_KEYS) {
-        const sum = sys.planets.reduce((acc, p) => acc + p.multipliers[res], 0);
-        assert.ok(sum >= SYSTEM_MIN_RESOURCE_TOTAL - 1e-9);
-      }
+      const n = sys.planets.length;
+      assert.ok(n >= SYSTEM_MIN_PLANETS && n <= SYSTEM_MAX_PLANETS, `Unexpected planet count: ${n}`);
+      counts[n]++;
+      const direct = rollSystemPlanetCount(rollRng);
+      assert.ok(direct >= SYSTEM_MIN_PLANETS && direct <= SYSTEM_MAX_PLANETS);
+      directCounts[direct]++;
     }
-    assert.ok(counts.has(6) && counts.has(7));
+    for (const n of [4, 5, 6, 7]) {
+      assert.ok(counts[n] > 0, `Expected planet count ${n} to occur`);
+      assert.ok(directCounts[n] > 0, `Expected rollSystemPlanetCount ${n} to occur`);
+    }
+    assert.ok(counts[5] > counts[4] && counts[5] > counts[6] && counts[5] > counts[7], `Expected 5 to be mode, got ${JSON.stringify(counts)}`);
+    assert.ok(counts[7] < counts[5], `Expected 7 to be rarer than 5, got ${JSON.stringify(counts)}`);
+    assert.ok(directCounts[5] > directCounts[4] && directCounts[5] > directCounts[6] && directCounts[5] > directCounts[7]);
+  });
+
+  it('balances non-starter systems to exact 5.25 per resource within scaled planet budgets and [0.40, 2.00] bounds', () => {
+    const targetCents = Math.round(SYSTEM_TARGET_RESOURCE_TOTAL * 100);
+    const avgPerPlanetByN = {};
+    for (const n of [4, 5, 6, 7]) {
+      const scale = SYSTEM_SWEET_SPOT_PLANETS / n;
+      const bMin = Math.max(RESOURCE_KEYS.length * PLANET_MIN_RESOURCE_RATE, PLANET_BUDGET_MIN * scale);
+      const bMax = Math.min(RESOURCE_KEYS.length * PLANET_MAX_RESOURCE_RATE, PLANET_BUDGET_MAX * scale);
+      let planetSumTotal = 0;
+      const sampleCount = 40;
+      for (let i = 0; i < sampleCount; i++) {
+        const sys = generateSolarSystem(`AE-BAL-${n}-${i}`, 1, { isStarter: false, planetCount: n });
+        assert.equal(sys.planets.length, n);
+        for (const res of RESOURCE_KEYS) {
+          const sumCents = sys.planets.reduce((acc, p) => acc + Math.round(p.multipliers[res] * 100), 0);
+          assert.equal(sumCents, targetCents, `Expected ${res} total ${targetCents} cents for N=${n}, got ${sumCents}`);
+        }
+        for (const p of sys.planets) {
+          assert.ok(p.multipliers.power >= 0.5 && p.multipliers.power <= 2.0);
+          let planetSum = 0;
+          for (const res of RESOURCE_KEYS) {
+            const val = p.multipliers[res];
+            assert.ok(val >= PLANET_MIN_RESOURCE_RATE && val <= PLANET_MAX_RESOURCE_RATE, `Out-of-bounds ${res}=${val}`);
+            assert.ok(Math.abs(val * 100 - Math.round(val * 100)) < 1e-9, `Expected 2-decimal precision for ${res}=${val}`);
+            planetSum += val;
+          }
+          assert.ok(
+            planetSum >= bMin - 0.02 && planetSum <= bMax + 0.02,
+            `Expected planet budget in [${bMin.toFixed(2)}, ${bMax.toFixed(2)}] for N=${n}, got ${planetSum.toFixed(2)}`
+          );
+          planetSumTotal += planetSum;
+        }
+      }
+      avgPerPlanetByN[n] = planetSumTotal / (sampleCount * n);
+    }
+    assert.ok(
+      avgPerPlanetByN[4] > avgPerPlanetByN[5] &&
+      avgPerPlanetByN[5] > avgPerPlanetByN[6] &&
+      avgPerPlanetByN[6] > avgPerPlanetByN[7],
+      `Expected decreasing per-planet averages across N=4..7, got ${JSON.stringify(avgPerPlanetByN)}`
+    );
 
     const rng = createRng('AE-ROLL-DIST');
     for (let i = 0; i < 200; i++) {
       const m = rollPlanetMultipliers(rng, RESOURCE_KEYS);
       assert.ok(m.power >= 0.5 && m.power <= 2.0);
       const sum = RESOURCE_KEYS.reduce((a, k) => a + m[k], 0);
+      for (const k of RESOURCE_KEYS) {
+        assert.ok(m[k] >= PLANET_MIN_RESOURCE_RATE && m[k] <= PLANET_MAX_RESOURCE_RATE);
+      }
       assert.ok(sum >= PLANET_BUDGET_MIN - 0.02 && sum <= PLANET_BUDGET_MAX + 0.02);
+    }
+  });
+
+  it('overrides starter Orbit a to 1.20 post-roll without shifting Orbits b..N budgets', () => {
+    for (const n of [4, 5, 6, 7]) {
+      for (let i = 0; i < 15; i++) {
+        const seed = `AE-STARTER-POST-${n}-${i}`;
+        const starter = generateSolarSystem(seed, 0, { isStarter: true, planetCount: n });
+        const nonStarter = generateSolarSystem(seed, 0, { isStarter: false, planetCount: n });
+        for (const key of ['power', ...RESOURCE_KEYS]) {
+          assert.equal(starter.planets[0].multipliers[key], STARTER_PLANET_MULTIPLIER);
+        }
+        assert.deepEqual(starter.planets.slice(1), nonStarter.planets.slice(1));
+        for (const res of RESOURCE_KEYS) {
+          const sum = starter.planets.reduce((acc, p) => acc + p.multipliers[res], 0);
+          assert.ok(sum >= SYSTEM_MIN_RESOURCE_TOTAL - 1e-9 && sum >= 4.45 - 1e-9);
+        }
+      }
+    }
+  });
+
+  it('handles degenerate explicit planetCount values (1, 2, 3) within resource bounds', () => {
+    for (const n of [1, 2, 3]) {
+      const sys = generateSolarSystem(`AE-DEGEN-${n}`, 1, { isStarter: false, planetCount: n });
+      assert.equal(sys.planets.length, n);
+      for (const p of sys.planets) {
+        assert.ok(Number.isFinite(p.multipliers.power) && p.multipliers.power >= 0.5 && p.multipliers.power <= 2.0);
+        for (const res of RESOURCE_KEYS) {
+          const val = p.multipliers[res];
+          assert.ok(Number.isFinite(val) && val >= PLANET_MIN_RESOURCE_RATE && val <= PLANET_MAX_RESOURCE_RATE);
+        }
+      }
     }
   });
 
