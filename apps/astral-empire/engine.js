@@ -75,11 +75,21 @@
   const PLANET_ORBITS = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
 
   const STARTER_PLANET_MULTIPLIER = 1.2;
-  const SYSTEM_MIN_PLANETS = 6;
+  const SYSTEM_MIN_PLANETS = 4;
   const SYSTEM_MAX_PLANETS = 7;
-  const PLANET_BUDGET_MIN = 3.0;
-  const PLANET_BUDGET_MAX = 4.0;
-  const PLANET_MIN_RESOURCE_RATE = 0.5;
+  const SYSTEM_SWEET_SPOT_PLANETS = 5;
+  const SYSTEM_PLANET_COUNT_WEIGHTS = Object.freeze({
+    4: 25,
+    5: 45,
+    6: 20,
+    7: 10
+  });
+  const PLANET_NEUTRAL_RESOURCE_RATE = 1.05;
+  const SYSTEM_TARGET_RESOURCE_TOTAL = SYSTEM_SWEET_SPOT_PLANETS * PLANET_NEUTRAL_RESOURCE_RATE; // 5.25
+  const PLANET_BUDGET_MIN = 2.85;
+  const PLANET_BUDGET_MAX = 3.45;
+  const PLANET_MIN_RESOURCE_RATE = 0.4;
+  const PLANET_MAX_RESOURCE_RATE = 2.0;
   const PLANET_WEIGHT_MIN = 1;
   const PLANET_WEIGHT_MAX = 100;
   const SYSTEM_MIN_RESOURCE_TOTAL = 4.0;
@@ -989,31 +999,167 @@
   }
 
   /**
-   * Rolls planet multipliers with a [3.0, 4.0] resource budget where the 0.50 floor
-   * sits inside the budget. Weights are squared integers in [1, 100]. Solar power
-   * rolls independently log-uniform in [0.50, 2.00].
+   * Rolls planet count in [SYSTEM_MIN_PLANETS, SYSTEM_MAX_PLANETS] using
+   * SYSTEM_PLANET_COUNT_WEIGHTS (weighted toward 5, keeping 7 rarer).
    */
-  function rollPlanetMultipliers(rng, resourceKeys = RESOURCE_KEYS) {
+  function rollSystemPlanetCount(rng) {
+    let totalWeight = 0;
+    for (let c = SYSTEM_MIN_PLANETS; c <= SYSTEM_MAX_PLANETS; c++) {
+      totalWeight += Math.max(0, Number(SYSTEM_PLANET_COUNT_WEIGHTS[c]) || 0);
+    }
+    if (totalWeight <= 0) return SYSTEM_SWEET_SPOT_PLANETS;
+    const target = rng() * totalWeight;
+    let cumulative = 0;
+    for (let c = SYSTEM_MIN_PLANETS; c <= SYSTEM_MAX_PLANETS; c++) {
+      cumulative += Math.max(0, Number(SYSTEM_PLANET_COUNT_WEIGHTS[c]) || 0);
+      if (cumulative > target) return c;
+    }
+    return SYSTEM_MAX_PLANETS;
+  }
+
+  /**
+   * Water-filling bounded proportional allocation distributing `total` across
+   * `weights.length` entries strictly within [minVal, maxVal].
+   */
+  function distributeBounded(weights, total, minVal, maxVal) {
+    const n = weights.length;
+    if (n === 0) return [];
+    const clampedTotal = Math.min(n * maxVal, Math.max(n * minVal, total));
+    const vals = new Array(n).fill(minVal);
+    let rem = clampedTotal - n * minVal;
+    const active = new Array(n).fill(true);
+
+    for (let iter = 0; iter < n + 2 && rem > 1e-12; iter++) {
+      let wSum = 0;
+      let activeCount = 0;
+      for (let i = 0; i < n; i++) {
+        if (active[i]) {
+          wSum += Math.max(0, weights[i]);
+          activeCount++;
+        }
+      }
+      if (activeCount === 0) break;
+      let overflow = 0;
+      let anyCapped = false;
+      for (let i = 0; i < n; i++) {
+        if (!active[i]) continue;
+        const share = wSum > 0 ? Math.max(0, weights[i]) / wSum : 1 / activeCount;
+        const add = rem * share;
+        if (vals[i] + add >= maxVal - 1e-12) {
+          overflow += (vals[i] + add) - maxVal;
+          vals[i] = maxVal;
+          active[i] = false;
+          anyCapped = true;
+        } else {
+          vals[i] += add;
+        }
+      }
+      if (!anyCapped) break;
+      rem = overflow;
+    }
+    return vals;
+  }
+
+  /**
+   * Balances a planet-by-resource multiplier matrix to match both row budgets
+   * and column totals within [minVal, maxVal], then rounds to integer hundredths
+   * while preserving exact column totals and tight row budgets.
+   */
+  function balanceSystemResourceMatrix(rawMatrix, rowTargets, colTargets, minVal, maxVal) {
+    const rows = rawMatrix.length;
+    const cols = rows > 0 ? rawMatrix[0].length : 0;
+    if (rows === 0 || cols === 0) return [];
+
+    const A = rawMatrix.map((row) => row.slice());
+    for (let iter = 0; iter < 60; iter++) {
+      let maxColErr = 0;
+      for (let c = 0; c < cols; c++) {
+        const weights = A.map((row) => Math.max(1e-4, row[c] - minVal));
+        const col = distributeBounded(weights, colTargets[c], minVal, maxVal);
+        for (let r = 0; r < rows; r++) A[r][c] = col[r];
+      }
+      for (let r = 0; r < rows; r++) {
+        const weights = A[r].map((v) => Math.max(1e-4, v - minVal));
+        const row = distributeBounded(weights, rowTargets[r], minVal, maxVal);
+        for (let c = 0; c < cols; c++) A[r][c] = row[c];
+      }
+      for (let c = 0; c < cols; c++) {
+        let sum = 0;
+        for (let r = 0; r < rows; r++) sum += A[r][c];
+        maxColErr = Math.max(maxColErr, Math.abs(sum - colTargets[c]));
+      }
+      if (maxColErr < 1e-9) break;
+    }
+
+    const minCents = Math.round(minVal * 100);
+    const maxCents = Math.round(maxVal * 100);
+    const colTargetCents = colTargets.map((t) => Math.round(t * 100));
+    const rowTargetCents = rowTargets.map((t) => Math.round(t * 100));
+    const cents = A.map((row) => row.map((v) => Math.min(maxCents, Math.max(minCents, Math.round(v * 100)))));
+    const rowSums = cents.map((row) => row.reduce((acc, v) => acc + v, 0));
+
+    for (let c = 0; c < cols; c++) {
+      let colSum = 0;
+      for (let r = 0; r < rows; r++) colSum += cents[r][c];
+      let diff = colTargetCents[c] - colSum;
+      while (diff !== 0) {
+        const step = diff > 0 ? 1 : -1;
+        let bestR = -1;
+        let bestScore = -Infinity;
+        for (let r = 0; r < rows; r++) {
+          const nextVal = cents[r][c] + step;
+          if (nextVal < minCents || nextVal > maxCents) continue;
+          const rowDeficit = (rowTargetCents[r] - rowSums[r]) * step;
+          const residual = (A[r][c] * 100 - cents[r][c]) * step;
+          const score = rowDeficit * 10 + residual;
+          if (score > bestScore) {
+            bestScore = score;
+            bestR = r;
+          }
+        }
+        if (bestR === -1) break;
+        cents[bestR][c] += step;
+        rowSums[bestR] += step;
+        diff -= step;
+      }
+    }
+
+    return cents.map((row) => row.map((v) => v / 100));
+  }
+
+  /**
+   * Rolls planet multipliers with a [2.85, 3.45] default resource budget (scaled
+   * proportionally if custom resourceKeys length differs), bounded to [0.40, 2.00]
+   * using squared integer weights in [1, 100]. Solar power rolls independently
+   * log-uniform in [0.50, 2.00].
+   */
+  function rollPlanetMultipliers(rng, resourceKeys = RESOURCE_KEYS, options = {}) {
     const keys = Array.isArray(resourceKeys) && resourceKeys.length > 0 ? resourceKeys : RESOURCE_KEYS;
-    const budget = PLANET_BUDGET_MIN + rng() * (PLANET_BUDGET_MAX - PLANET_BUDGET_MIN);
-    const distributable = Math.max(0, budget - keys.length * PLANET_MIN_RESOURCE_RATE);
+    const minRate = Number.isFinite(options.minRate) ? options.minRate : PLANET_MIN_RESOURCE_RATE;
+    const maxRate = Number.isFinite(options.maxRate) ? options.maxRate : PLANET_MAX_RESOURCE_RATE;
+    const minTotal = keys.length * minRate;
+    const maxTotal = keys.length * maxRate;
+    const defaultScale = keys.length / RESOURCE_KEYS.length;
+    const rawBudgetMin = Number.isFinite(options.budgetMin) ? options.budgetMin : PLANET_BUDGET_MIN * defaultScale;
+    const rawBudgetMax = Number.isFinite(options.budgetMax) ? options.budgetMax : PLANET_BUDGET_MAX * defaultScale;
+    const budgetMin = Math.min(maxTotal, Math.max(minTotal, rawBudgetMin));
+    const budgetMax = Math.min(maxTotal, Math.max(budgetMin, rawBudgetMax));
+    const budget = budgetMin + rng() * (budgetMax - budgetMin);
     const weightSpan = PLANET_WEIGHT_MAX - PLANET_WEIGHT_MIN + 1;
     const weights = [];
-    let weightSum = 0;
 
     for (let i = 0; i < keys.length; i++) {
       const raw = PLANET_WEIGHT_MIN + Math.floor(rng() * weightSpan);
-      const sq = raw * raw;
-      weights.push(sq);
-      weightSum += sq;
+      weights.push(raw * raw);
     }
 
+    const allocated = distributeBounded(weights, budget, minRate, maxRate);
     const multipliers = {
       power: rollMultiplier(rng, POWER_MULTIPLIER_MIN, POWER_MULTIPLIER_MAX)
     };
     for (let i = 0; i < keys.length; i++) {
-      const rawRate = PLANET_MIN_RESOURCE_RATE + distributable * (weights[i] / weightSum);
-      multipliers[keys[i]] = Math.max(PLANET_MIN_RESOURCE_RATE, Math.round(rawRate * 100) / 100);
+      const rounded = Math.round(allocated[i] * 100) / 100;
+      multipliers[keys[i]] = Math.min(maxRate, Math.max(minRate, rounded));
     }
     return multipliers;
   }
@@ -1087,24 +1233,79 @@
       : rollStarName(rng);
     const planetCount = options.planetCount !== undefined
       ? Math.max(1, Math.min(PLANET_ORBITS.length, Math.floor(Number(options.planetCount) || SYSTEM_MIN_PLANETS)))
-      : SYSTEM_MIN_PLANETS + Math.floor(rng() * (SYSTEM_MAX_PLANETS - SYSTEM_MIN_PLANETS + 1));
+      : rollSystemPlanetCount(rng);
+
+    const colTarget = Math.min(
+      planetCount * PLANET_MAX_RESOURCE_RATE,
+      Math.max(planetCount * PLANET_MIN_RESOURCE_RATE, SYSTEM_TARGET_RESOURCE_TOTAL)
+    );
+    const totalSystemBudget = RESOURCE_KEYS.length * colTarget;
+    const meanPlanetBudget = totalSystemBudget / planetCount;
+    const budgetScale = SYSTEM_SWEET_SPOT_PLANETS / planetCount;
+    const bMin = Math.min(
+      meanPlanetBudget,
+      Math.max(RESOURCE_KEYS.length * PLANET_MIN_RESOURCE_RATE, PLANET_BUDGET_MIN * budgetScale)
+    );
+    const bMax = Math.max(
+      meanPlanetBudget,
+      Math.min(RESOURCE_KEYS.length * PLANET_MAX_RESOURCE_RATE, PLANET_BUDGET_MAX * budgetScale)
+    );
+
+    const rawBudgets = [];
+    for (let i = 0; i < planetCount; i++) {
+      rawBudgets.push(bMin + rng() * (bMax - bMin));
+    }
+    const budgets = distributeBounded(
+      rawBudgets.map((b) => Math.max(1e-4, b - bMin)),
+      totalSystemBudget,
+      bMin,
+      bMax
+    );
+
+    const weightSpan = PLANET_WEIGHT_MAX - PLANET_WEIGHT_MIN + 1;
+    const powers = [];
+    const rawMatrix = [];
+    for (let i = 0; i < planetCount; i++) {
+      powers.push(rollMultiplier(rng, POWER_MULTIPLIER_MIN, POWER_MULTIPLIER_MAX));
+      const weights = [];
+      for (let k = 0; k < RESOURCE_KEYS.length; k++) {
+        const raw = PLANET_WEIGHT_MIN + Math.floor(rng() * weightSpan);
+        weights.push(raw * raw);
+      }
+      rawMatrix.push(distributeBounded(weights, budgets[i], PLANET_MIN_RESOURCE_RATE, PLANET_MAX_RESOURCE_RATE));
+    }
+
+    const colTargets = RESOURCE_KEYS.map(() => colTarget);
+    const balancedMatrix = balanceSystemResourceMatrix(
+      rawMatrix,
+      budgets,
+      colTargets,
+      PLANET_MIN_RESOURCE_RATE,
+      PLANET_MAX_RESOURCE_RATE
+    );
 
     const planets = [];
     for (let i = 0; i < planetCount; i++) {
       const orbit = PLANET_ORBITS[i];
-      const isPresetHomeworld = isStarter && i === 0;
+      const multipliers = { power: powers[i] };
+      for (let k = 0; k < RESOURCE_KEYS.length; k++) {
+        multipliers[RESOURCE_KEYS[k]] = balancedMatrix[i][k];
+      }
       planets.push({
         id: `sys-${idx}-${orbit}`,
         orbit,
         name: `${starName}${orbit}`,
         tier,
         classification: tier === 1 ? 'Tier-1 Rocky Barren' : `Tier-${tier} World`,
-        isStarter: isPresetHomeworld,
-        multipliers: isPresetHomeworld ? createStarterMultipliers() : rollPlanetMultipliers(rng, RESOURCE_KEYS)
+        isStarter: isStarter && i === 0,
+        multipliers
       });
     }
 
-    enforceSystemResourceMinimums(planets, RESOURCE_KEYS, SYSTEM_MIN_RESOURCE_TOTAL);
+    // Override starter Orbit a post-roll so it never steals budget from Orbits b..N.
+    if (isStarter && planets.length > 0) {
+      planets[0].multipliers = createStarterMultipliers();
+    }
 
     return {
       id: `sys-${idx}`,
@@ -3736,9 +3937,14 @@
     STARTER_PLANET_MULTIPLIER,
     SYSTEM_MIN_PLANETS,
     SYSTEM_MAX_PLANETS,
+    SYSTEM_SWEET_SPOT_PLANETS,
+    SYSTEM_PLANET_COUNT_WEIGHTS,
+    PLANET_NEUTRAL_RESOURCE_RATE,
+    SYSTEM_TARGET_RESOURCE_TOTAL,
     PLANET_BUDGET_MIN,
     PLANET_BUDGET_MAX,
     PLANET_MIN_RESOURCE_RATE,
+    PLANET_MAX_RESOURCE_RATE,
     PLANET_WEIGHT_MIN,
     PLANET_WEIGHT_MAX,
     SYSTEM_MIN_RESOURCE_TOTAL,
@@ -3781,6 +3987,7 @@
     normalizeSeed,
     generateRandomSeed,
     rollMultiplier,
+    rollSystemPlanetCount,
     rollPlanetMultipliers,
     enforceSystemResourceMinimums,
     generatePlanet,
